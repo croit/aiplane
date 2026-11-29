@@ -2111,6 +2111,11 @@ pub async fn topology_list(State(state): State<Arc<RamaState>>, req: Request) ->
                 max_inflight: backend.max_inflight,
                 // Sorted for the same reason the live stream sorts them: a
                 // `HashSet` would render the first paint in a random order.
+                model_details: model_details(
+                    backend,
+                    models.iter(),
+                    snapshot.backends.get(&backend.name),
+                ),
                 models: sorted(models),
                 pool: pool.name.clone(),
                 // What identification made of this backend: shown as a badge,
@@ -2189,6 +2194,7 @@ pub async fn topology_list(State(state): State<Arc<RamaState>>, req: Request) ->
                 _ => None,
             };
             BackendView {
+                quantization: b.quantization.clone(),
                 priority: b.priority.clone(),
                 provider: b.provider.as_str(),
                 name: b.name.clone(),
@@ -2299,6 +2305,7 @@ pub struct PoolVoiceView {
 /// only a head/tail fragment so the operator can identify the key.
 #[derive(serde::Serialize, schemars::JsonSchema)]
 pub struct BackendView {
+    pub quantization: Option<String>,
     pub priority: BackendPriority,
     pub provider: &'static str,
     pub name: String,
@@ -2332,6 +2339,7 @@ pub struct BackendAliasView {
 
 #[derive(Clone, serde::Serialize, schemars::JsonSchema)]
 pub struct LiveBackendView {
+    pub model_details: BTreeMap<String, BackendModelDetails>,
     pub detected_priority: Option<PriorityMapping>,
     pub healthy: bool,
     pub enabled: bool,
@@ -2361,6 +2369,8 @@ pub struct ModelCoverage {
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 pub struct BackendSaveBody {
+    #[serde(default)]
+    pub quantization: Option<String>,
     #[serde(default)]
     pub priority: BackendPriority,
     /// `openai_compatible` (default) or `openrouter`.
@@ -2832,7 +2842,18 @@ pub async fn backends_save(State(state): State<Arc<RamaState>>, req: Request) ->
     let aliases = existing
         .map(|existing| existing.aliases)
         .unwrap_or_default();
+    let quantization = parsed
+        .quantization
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if quantization
+        .is_some_and(|value| value.chars().count() > 48 || value.chars().any(char::is_control))
+    {
+        return bad_request(t(lang, "backends-quantization-invalid"));
+    }
     let row = BackendRow {
+        quantization: quantization.map(str::to_owned),
         provider: upstreams::config::ProviderKind::parse(&parsed.provider),
         priority: parsed.priority,
         name: name.clone(),
@@ -3389,7 +3410,13 @@ pub async fn topology_events(State(state): State<Arc<RamaState>>, req: Request) 
             for pool in &pools {
                 for backend in &pool.backends {
                     emitted.insert(backend.name.as_str());
+                    let models = backend.models_snapshot();
                     let payload = BackendStatus {
+                        model_details: model_details(
+                            backend,
+                            models.iter(),
+                            snapshot.backends.get(&backend.name),
+                        ),
                         name: backend.name.clone(),
                         pool: Some(pool.name.clone()),
                         healthy: backend.is_healthy(),
@@ -3406,7 +3433,7 @@ pub async fn topology_events(State(state): State<Arc<RamaState>>, req: Request) 
                         // `last` comparison below never matches, so the stream
                         // pushes an event per backend per tick forever. Sorting is
                         // what makes the change detection actually detect change.
-                        models: sorted(backend.models_snapshot()),
+                        models: sorted(models),
                         usage: usage
                             .get(&backend.name)
                             .cloned()
@@ -3436,6 +3463,7 @@ pub async fn topology_events(State(state): State<Arc<RamaState>>, req: Request) 
                     continue;
                 }
                 let payload = BackendStatus {
+                    model_details: BTreeMap::new(),
                     name: name.clone(),
                     pool: None,
                     healthy: false,
@@ -3482,6 +3510,7 @@ pub async fn topology_events(State(state): State<Arc<RamaState>>, req: Request) 
 /// in the running registry.
 #[derive(serde::Serialize, schemars::JsonSchema)]
 pub struct BackendStatus {
+    pub model_details: BTreeMap<String, BackendModelDetails>,
     pub name: String,
     /// The pool the backend runs in; `null` when it is not running.
     pub pool: Option<String>,
@@ -3518,6 +3547,7 @@ pub struct ModelAliasView {
 
 #[derive(serde::Serialize, schemars::JsonSchema)]
 pub struct ModelAliasTargetView {
+    pub details: Option<BackendModelDetails>,
     pub backend: String,
     /// The explicit model, or `None` for the backend's sole model.
     pub target: Option<String>,
@@ -3532,16 +3562,58 @@ pub struct ModelAliasBackendView {
     pub models: Vec<String>,
 }
 
+#[derive(Clone, serde::Serialize, schemars::JsonSchema)]
+pub struct BackendModelDetails {
+    pub context_window: Option<i64>,
+    pub quantization: Option<String>,
+}
+
+fn backend_model_details(
+    backend: &upstreams::Backend,
+    model: &str,
+    configured: Option<&BackendRow>,
+) -> BackendModelDetails {
+    BackendModelDetails {
+        context_window: backend.context_window(model),
+        quantization: backend
+            .model_quantization(model)
+            .or_else(|| configured.and_then(|row| row.quantization.clone())),
+    }
+}
+
+fn model_details<'a>(
+    backend: &upstreams::Backend,
+    models: impl Iterator<Item = &'a String>,
+    configured: Option<&BackendRow>,
+) -> BTreeMap<String, BackendModelDetails> {
+    models
+        .map(|model| {
+            (
+                model.clone(),
+                backend_model_details(backend, model, configured),
+            )
+        })
+        .collect()
+}
+
 async fn model_aliases_view(state: &RamaState) -> Result<ModelAliasesView, db::DbError> {
     let snapshot = db::upstreams_config::load_snapshot(&state.db).await?;
     let mut served: std::collections::HashMap<String, std::collections::HashSet<String>> =
         std::collections::HashMap::new();
+    let mut details = std::collections::HashMap::new();
     for pool in state.upstreams.pools() {
         for backend in &pool.backends {
             served
                 .entry(backend.name.clone())
                 .or_default()
                 .extend(backend.models_snapshot());
+            details.entry(backend.name.clone()).or_insert_with(|| {
+                model_details(
+                    backend,
+                    backend.models_snapshot().iter(),
+                    snapshot.backends.get(&backend.name),
+                )
+            });
         }
     }
 
@@ -3563,6 +3635,10 @@ async fn model_aliases_view(state: &RamaState) -> Result<ModelAliasesView, db::D
                 .entry(alias.alias.clone())
                 .or_default()
                 .push(ModelAliasTargetView {
+                    details: resolves_to
+                        .as_ref()
+                        .and_then(|model| details.get(&backend.name)?.get(model))
+                        .cloned(),
                     backend: backend.name.clone(),
                     target: alias.target.clone(),
                     resolves_to,

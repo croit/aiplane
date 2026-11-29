@@ -1,3 +1,5 @@
+import type { BackendModelDetails } from './upstreams.js';
+
 /** One alias target as the server resolved it. */
 export interface ModelAliasTarget {
 	backend: string;
@@ -6,6 +8,7 @@ export interface ModelAliasTarget {
 	/** The model a request would reach right now; `null` when nothing matches. */
 	resolves_to: string | null;
 	served: boolean;
+	details?: BackendModelDetails | null;
 }
 
 export interface ModelAlias {

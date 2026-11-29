@@ -739,12 +739,17 @@ pub async fn chat_models(State(state): State<Arc<RamaState>>, req: Request) -> R
             // deployment default. A route reaches several models and so has no
             // single window — the composer shows no share of one for it.
             let context_window = (!is_route).then(|| {
-                aiplane_runtime::server::compaction::known_context_window(
-                    defaults.get(targets[0].as_str()).copied(),
-                    &state.upstreams,
-                    &targets[0],
-                )
-                .unwrap_or(state.config().chat.compaction.default_context_window)
+                state
+                    .upstreams
+                    .heterogeneous_alias_context_window(&choice.id, &access)
+                    .or_else(|| {
+                        aiplane_runtime::server::compaction::known_context_window(
+                            defaults.get(targets[0].as_str()).copied(),
+                            &state.upstreams,
+                            &targets[0],
+                        )
+                    })
+                    .unwrap_or(state.config().chat.compaction.default_context_window)
             });
             // Where an answer's older history would be folded: the same ceiling
             // the compaction trigger compares against, so the composer can say

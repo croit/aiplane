@@ -21,6 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use aiplane_core::server::reasoning::Effort;
+use aiplane_core::server::upstreams::error_classify::context_overflow;
 use async_trait::async_trait;
 use rama::futures::StreamExt;
 use session_core::db::{self as chat, ToolCallStatus, Turn, TurnRole, TurnStatus};
@@ -107,33 +108,6 @@ const EMPTY_REPLY_MESSAGE: &str = "The model ended this turn without writing a r
 const EMPTY_AFTER_TOOLS_MESSAGE: &str = "The model ran its tools (above) but ended the turn without \
      writing an answer. The tool results are in its context — ask it to report what it found, \
      rather than repeating the request.";
-
-/// Whether an upstream rejection is "the prompt is bigger than the context
-/// window" rather than any other bad request.
-///
-/// There is no status code or error code for this — every OpenAI-compatible
-/// backend reports it as a plain 400 with prose — so it is matched on the
-/// wording the implementations actually use: vLLM and OpenAI both say
-/// "maximum context length", llama.cpp and TGI phrase it around "context
-/// window"/"context size", and several say "too long"/"too many tokens".
-/// Matched case-insensitively and only on 400/413, since a false positive
-/// replaces a real error message with misleading advice.
-fn context_overflow(status: u16, body: &str) -> bool {
-    if status != 400 && status != 413 {
-        return false;
-    }
-    let body = body.to_ascii_lowercase();
-    [
-        "maximum context length",
-        "context window",
-        "context size",
-        "context_length_exceeded",
-    ]
-    .iter()
-    .any(|needle| body.contains(needle))
-        || (body.contains("too long") && body.contains("token"))
-        || body.contains("too many tokens")
-}
 
 /// Chars per token used to convert the model's context window (tokens) into a
 /// byte budget for tool results. The usual ~4 for English prose; JSON — which
@@ -1542,8 +1516,13 @@ async fn run_one_turn(
     // when the model has no row — so an unconfigured model gets a sane budget
     // rather than an unbounded one. See `ToolResultBudget`.
     let mut tool_budget = ToolResultBudget::for_window(
-        crate::server::compaction::model_context_window(&d.state, &real_model)
-            .await
+        d.state
+            .upstreams
+            .heterogeneous_alias_context_window(routing_model, &access)
+            .or(
+                crate::server::compaction::model_context_window(&d.state, &real_model, &access)
+                    .await,
+            )
             .unwrap_or(d.state.config().chat.compaction.default_context_window),
     );
     tracing::debug!(
@@ -1883,106 +1862,155 @@ async fn run_one_turn(
                 d.state.config().gateway.default_priority,
             )
         });
-        let acquired = match await_unless_cancelled(
-            &ctx.cancel,
-            // Routed by the name the caller picked, not the id it
-            // pre-resolved to: an alias's target is a backend and a real model
-            // on it, so routing the id lets any pool serving that id take the
-            // round — `route_access` picks the first one it iterates.
-            aiplane_core::server::upstreams::route_or_wait(
-                &d.state.upstreams,
-                routing_model,
-                aiplane_core::server::upstreams::PoolKind::Chat,
-                &request_access,
-                if priority.is_some() {
-                    d.state.upstream_wait()
-                } else {
-                    std::time::Duration::ZERO
-                },
-                Some(&affinity),
-                priority,
-            ),
-        )
-        .await
-        {
-            None => return Ok(TurnOutcome::default().into()),
-            Some(Ok(acquired)) => acquired,
-            Some(Err(err)) => {
-                let err = upstream_err(err);
-                let answer = exchange::Answer::from_error(&err);
-                exchange_log
-                    .record(
-                        d,
-                        &tool_ctx,
-                        round,
-                        &request_body,
-                        unsent(None),
-                        answer,
-                        sent_at,
-                    )
-                    .await;
-                return Err(err);
-            }
-        };
-        if priority.is_some() {
-            let dispatch_access = current_request_access().await?;
-            crate::server::model_route::validate_acquired_access(
-                &d.state,
-                &dispatch_access,
-                &acquired,
-            )
-            .map_err(upstream_err)?;
-        }
-        // What this round is actually served as: the id *this* backend
-        // resolves the requested name to, which is what it can accept and
-        // what the round is metered under. A name that reaches several
-        // backends — an alias group — may resolve differently on each, so the
-        // id resolved before routing is only the turn's pre-flight answer.
-        let real_model = acquired.resolved_model().to_string();
-        if request_body["model"].as_str() != Some(real_model.as_str())
-            && let Some(obj) = request_body.as_object_mut()
-        {
-            obj.insert("model".into(), serde_json::json!(real_model.clone()));
-        }
-        d.state
-            .upstreams
-            .apply_priority(&acquired, &mut request_body, priority);
-        let serialized = serde_json::to_vec(&request_body).map_err(upstream_err)?;
-        let backend = acquired.backend();
-        let backend_name = backend.name.clone();
-        let url = format!("{}/chat/completions", backend.base_url);
-        let mut http_req = d
-            .state
-            .http
-            .post(&url)
-            .header("content-type", "application/json")
-            .header("accept", "text/event-stream")
-            // `accept-encoding: identity` defeats reqwest's default
-            // gzip decompression — a compressed SSE response is
-            // buffered until the upstream closes, which is the
-            // classic "long replies land all at once" bug.
-            .header("accept-encoding", "identity")
-            .body(serialized);
-        if let Some(key) = backend.api_key.as_deref() {
-            http_req = http_req.bearer_auth(key);
-        }
-        http_req = aiplane_core::server::upstreams::config::apply_extra_headers(
-            http_req,
-            &backend.extra_headers,
+        let mut context = d.state.upstreams.chat_context_requirement(
+            routing_model,
+            &request_access,
+            &request_body,
         );
-        let started = std::time::Instant::now();
-        let served = || exchange::Served {
-            model: &ctx.model,
-            real_model: &real_model,
-            backend: Some(&backend_name),
-        };
-        let mut tree_usage =
-            PersonalRoundUsage::new(personal_execution.map(|execution| execution.meter().clone()));
-        let upstream = match http_req.send().await {
-            Ok(upstream) => upstream,
-            Err(err) => {
-                let err = transport_err(err);
-                let answer = exchange::Answer::from_error(&err);
+        let mut context_retries = 0;
+        let (acquired, upstream, real_model, backend_name, started, mut tree_usage) = loop {
+            let acquired = match await_unless_cancelled(
+                &ctx.cancel,
+                // Routed by the name the caller picked, not the id it
+                // pre-resolved to: an alias's target is a backend and a real model
+                // on it, so routing the id lets any pool serving that id take the
+                // round — `route_access` picks the first one it iterates.
+                aiplane_core::server::upstreams::route_or_wait_with_context(
+                    &d.state.upstreams,
+                    routing_model,
+                    aiplane_core::server::upstreams::PoolKind::Chat,
+                    &request_access,
+                    if priority.is_some() || context.is_some() {
+                        d.state.upstream_wait()
+                    } else {
+                        std::time::Duration::ZERO
+                    },
+                    Some(&affinity),
+                    priority,
+                    context,
+                ),
+            )
+            .await
+            {
+                None => return Ok(TurnOutcome::default().into()),
+                Some(Ok(acquired)) => acquired,
+                Some(Err(err)) => {
+                    let err = upstream_err(err);
+                    let answer = exchange::Answer::from_error(&err);
+                    exchange_log
+                        .record(
+                            d,
+                            &tool_ctx,
+                            round,
+                            &request_body,
+                            unsent(None),
+                            answer,
+                            sent_at,
+                        )
+                        .await;
+                    return Err(err);
+                }
+            };
+            if priority.is_some() || context.is_some() {
+                let dispatch_access = current_request_access().await?;
+                crate::server::model_route::validate_acquired_access(
+                    &d.state,
+                    &dispatch_access,
+                    &acquired,
+                )
+                .map_err(upstream_err)?;
+            }
+            // What this round is actually served as: the id *this* backend
+            // resolves the requested name to, which is what it can accept and
+            // what the round is metered under. A name that reaches several
+            // backends — an alias group — may resolve differently on each, so the
+            // id resolved before routing is only the turn's pre-flight answer.
+            let real_model = acquired.resolved_model().to_string();
+            if request_body["model"].as_str() != Some(real_model.as_str())
+                && let Some(obj) = request_body.as_object_mut()
+            {
+                obj.insert("model".into(), serde_json::json!(real_model.clone()));
+            }
+            d.state
+                .upstreams
+                .apply_priority(&acquired, &mut request_body, priority);
+            let serialized = serde_json::to_vec(&request_body).map_err(upstream_err)?;
+            let backend = acquired.backend();
+            let backend_name = backend.name.clone();
+            let url = format!("{}/chat/completions", backend.base_url);
+            let mut http_req = d
+                .state
+                .http
+                .post(&url)
+                .header("content-type", "application/json")
+                .header("accept", "text/event-stream")
+                // `accept-encoding: identity` defeats reqwest's default
+                // gzip decompression — a compressed SSE response is
+                // buffered until the upstream closes, which is the
+                // classic "long replies land all at once" bug.
+                .header("accept-encoding", "identity")
+                .body(serialized);
+            if let Some(key) = backend.api_key.as_deref() {
+                http_req = http_req.bearer_auth(key);
+            }
+            http_req = aiplane_core::server::upstreams::config::apply_extra_headers(
+                http_req,
+                &backend.extra_headers,
+            );
+            let started = std::time::Instant::now();
+            let served = || exchange::Served {
+                model: &ctx.model,
+                real_model: &real_model,
+                backend: Some(&backend_name),
+            };
+            let tree_usage = PersonalRoundUsage::new(
+                personal_execution.map(|execution| execution.meter().clone()),
+            );
+            let upstream = match http_req.send().await {
+                Ok(upstream) => upstream,
+                Err(err) => {
+                    let err = transport_err(err);
+                    let answer = exchange::Answer::from_error(&err);
+                    exchange_log
+                        .record(
+                            d,
+                            &tool_ctx,
+                            round,
+                            &request_body,
+                            served(),
+                            answer,
+                            started,
+                        )
+                        .await;
+                    return Err(err);
+                }
+            };
+            if !upstream.status().is_success() {
+                let status = upstream.status();
+                let bytes = capped_read::read_capped(upstream, capped_read::MODEL_ANSWER_BYTES)
+                    .await
+                    .unwrap_or_default();
+                let wider = context.and_then(|_| {
+                    d.state.upstreams.wider_context_requirement(
+                        routing_model,
+                        &request_access,
+                        &acquired,
+                        status.as_u16(),
+                        &bytes,
+                    )
+                });
+                drop(acquired);
+                emit_usage(
+                    d,
+                    &user_email,
+                    &real_model,
+                    &backend_name,
+                    status.as_u16(),
+                    started,
+                    aiplane_core::server::db::usage::TokenCounts::default(),
+                );
+                let body = String::from_utf8_lossy(&bytes);
+                let answer = exchange::Answer::failed(Some(status.as_u16()), body.to_string());
                 exchange_log
                     .record(
                         d,
@@ -1994,55 +2022,45 @@ async fn run_one_turn(
                         started,
                     )
                     .await;
-                return Err(err);
-            }
-        };
-        if !upstream.status().is_success() {
-            let status = upstream.status();
-            let bytes = capped_read::read_capped(upstream, capped_read::MODEL_ANSWER_BYTES)
-                .await
-                .unwrap_or_default();
-            drop(acquired);
-            emit_usage(
-                d,
-                &user_email,
-                &real_model,
-                &backend_name,
-                status.as_u16(),
-                started,
-                aiplane_core::server::db::usage::TokenCounts::default(),
-            );
-            let body = String::from_utf8_lossy(&bytes);
-            let answer = exchange::Answer::failed(Some(status.as_u16()), body.to_string());
-            exchange_log
-                .record(
-                    d,
-                    &tool_ctx,
-                    round,
-                    &request_body,
-                    served(),
-                    answer,
-                    started,
-                )
-                .await;
-            // A context overflow is the one upstream 400 a *user* can act on,
-            // and the raw backend JSON ("This model's maximum context length
-            // is 262144 tokens…") tells them nothing they can act on. Say what
-            // happened and what to do instead; keep everything else verbatim.
-            let message = if context_overflow(status.as_u16(), &body) {
-                "This conversation no longer fits in the model's context window, so the model \
+                if let Some(wider) = wider
+                    && context_retries < 3
+                {
+                    context = Some(wider);
+                    context_retries += 1;
+                    continue;
+                }
+                // A context overflow is the one upstream 400 a *user* can act on,
+                // and the raw backend JSON ("This model's maximum context length
+                // is 262144 tokens…") tells them nothing they can act on. Say what
+                // happened and what to do instead; keep everything else verbatim.
+                let message = if context_overflow(status.as_u16(), &body) {
+                    "This conversation no longer fits in the model's context window, so the model \
                  refused the request. Start a new chat, or ask for a narrower slice of the \
                  data (fewer records, a filter, a date range) — the last tool result was \
                  probably too large to read in one go."
-                    .to_string()
-            } else {
-                format!(
-                    "upstream {status}: {}",
-                    body.chars().take(200).collect::<String>()
-                )
-            };
-            return Err(TurnError::Upstream { message });
-        }
+                        .to_string()
+                } else {
+                    format!(
+                        "upstream {status}: {}",
+                        body.chars().take(200).collect::<String>()
+                    )
+                };
+                return Err(TurnError::Upstream { message });
+            }
+            break (
+                acquired,
+                upstream,
+                real_model,
+                backend_name,
+                started,
+                tree_usage,
+            );
+        };
+        let served = || exchange::Served {
+            model: &ctx.model,
+            real_model: &real_model,
+            backend: Some(&backend_name),
+        };
         let status_code = upstream.status().as_u16();
         // The backend has the request, interjections and all. Now — and not
         // one line earlier — the transcript may say they were delivered.
@@ -5490,7 +5508,7 @@ mod tests {
 
 #[cfg(test)]
 mod tool_budget_tests {
-    use super::{CapReason, ToolResultBudget, cap_tool_result, context_overflow};
+    use super::{CapReason, ToolResultBudget, cap_tool_result};
     use crate::server::tools::runner;
 
     #[test]
@@ -5718,36 +5736,6 @@ mod tool_budget_tests {
         assert!(budget.remaining >= super::TOOL_RESULTS_TURN_FLOOR);
         // And a negative/absurd row can't panic or wrap.
         let _ = ToolResultBudget::for_window(-1);
-    }
-
-    #[test]
-    fn context_overflow_recognises_the_backends_we_run() {
-        // vLLM / OpenAI — the exact body from the reported failure.
-        assert!(context_overflow(
-            400,
-            r#"{"error":{"message":"This model's maximum context length is 262144 tokens. However, you requested 0 output tokens and your prompt contains at least 262145 input tokens"}}"#
-        ));
-        assert!(context_overflow(400, "context_length_exceeded"));
-        assert!(context_overflow(400, "the input is too long: 5000 tokens"));
-        assert!(context_overflow(413, "Requested context window exceeded"));
-    }
-
-    /// A false positive replaces a real, actionable error with misleading
-    /// advice, so everything else must fall through verbatim.
-    #[test]
-    fn other_bad_requests_are_left_alone() {
-        assert!(!context_overflow(
-            400,
-            r#"{"error":"unknown model 'gpt-9'"}"#
-        ));
-        assert!(!context_overflow(
-            400,
-            "invalid tool schema: missing `name`"
-        ));
-        assert!(!context_overflow(429, "maximum context length"));
-        assert!(!context_overflow(500, "internal error"));
-        // "too long" about something that isn't tokens.
-        assert!(!context_overflow(400, "field `name` is too long"));
     }
 }
 

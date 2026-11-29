@@ -51,6 +51,7 @@
 	function adoptablePools(kind: string) {
 		return (pools ?? []).filter((pool) => pool.kind === kind && pool.backends.length === 0);
 	}
+	let quantization = $state(untrack(() => backend?.quantization ?? ''));
 	let models = $state(untrack(() => backend?.models.join(', ') ?? ''));
 	let extraHeaders = $state(untrack(() => formatHeaders(backend?.extra_headers ?? {})));
 	let supportsEdit = $state(untrack(() => backend?.supports_edit ?? false));
@@ -95,6 +96,7 @@
 				health_path: healthPath,
 				supports_edit: supportsEdit,
 				models: splitList(models),
+				quantization: quantization.trim() || null,
 				extra_headers: parseHeaders(extraHeaders),
 				pools: provider === 'openrouter'
 					? Object.values(kindSelection).filter((value) => value !== '' && value !== 'new')
@@ -344,6 +346,11 @@
 			<label class="flex flex-col gap-1">
 				<span class="text-xs text-base-content/70">{t('backends-field-models')}</span>
 				<input class="input font-mono w-full" data-autofocus={focus === 'models' ? '' : undefined} bind:value={models} />
+			</label>
+			<label class="flex flex-col gap-1">
+				<span class="text-xs text-base-content/70">{t('backends-field-quantization')}</span>
+				<input class="input font-mono w-full" bind:value={quantization} maxlength="48" placeholder="FP8, NVFP4, …" />
+				<span class="text-xs text-base-content/50">{t('backends-field-quantization-help')}</span>
 			</label>
 			<p class="text-xs text-base-content/60">{t('backends-aliases-managed')}</p>
 			<label class="flex flex-col gap-1">

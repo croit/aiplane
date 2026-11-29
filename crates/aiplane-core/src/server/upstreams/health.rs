@@ -634,6 +634,7 @@ async fn probe_once(
         }
     };
 
+    let quantizations = profile::read_model_quantizations(&value);
     let mut remembered = false;
     for (pool_name, view) in target {
         // Configured models are the catalog, so a pinned view ignores the ids
@@ -669,6 +670,7 @@ async fn probe_once(
         }
         view.set_models(new_set.clone());
         view.set_context_windows(windows.clone());
+        view.set_model_quantizations(quantizations.clone());
         if let Some(context_cap) = context_cap {
             view.set_context_cap(context_cap);
         }
@@ -1094,6 +1096,7 @@ mod tests {
         upstreams_config::upsert_backend(
             &db,
             &BackendRow {
+                quantization: None,
                 provider: Default::default(),
                 priority: Default::default(),
                 name: "openrouter".into(),

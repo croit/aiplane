@@ -841,6 +841,7 @@ async fn main() -> anyhow::Result<()> {
             db::upstreams_config::upsert_backend(
                 &pool,
                 &db::upstreams_config::BackendRow {
+                    quantization: None,
                     provider: backend.provider,
                     priority: Default::default(),
                     name: backend.name.clone(),

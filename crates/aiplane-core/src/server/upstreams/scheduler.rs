@@ -29,6 +29,7 @@ struct Entry {
     kind: PoolKind,
     access: PoolAccess,
     affinity: Option<AffinityHint>,
+    context_tokens: Option<i64>,
     deadline: Instant,
     attempted: bool,
     ready: Option<Result<Acquired, RouteError>>,
@@ -41,6 +42,7 @@ pub(super) struct Ticket {
 }
 
 impl Scheduler {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn register(
         self: &Arc<Self>,
         model: &str,
@@ -49,6 +51,7 @@ impl Scheduler {
         affinity: Option<&AffinityHint>,
         priority: Priority,
         budget: Duration,
+        context_tokens: Option<i64>,
     ) -> Ticket {
         let mut queue = self.state.lock().unwrap();
         if queue.entries.is_empty() {
@@ -64,6 +67,7 @@ impl Scheduler {
                 kind,
                 access: access.clone(),
                 affinity: affinity.cloned(),
+                context_tokens,
                 deadline: Instant::now() + budget,
                 attempted: false,
                 ready: None,
@@ -111,11 +115,12 @@ impl Ticket {
                     continue;
                 }
                 entry.attempted = true;
-                match registry.route_access_affine(
+                match registry.route_access_with_context(
                     &entry.model,
                     entry.kind,
                     &entry.access,
                     entry.affinity.as_ref(),
+                    entry.context_tokens,
                 ) {
                     Ok(acquired) => entry.ready = Some(Ok(acquired)),
                     Err(error) if matches!(error, RouteError::Acquire(_)) => {
@@ -170,6 +175,7 @@ mod tests {
                     None,
                     Priority::Medium,
                     Duration::from_secs(5),
+                    None,
                 )
             })
             .collect();
@@ -184,6 +190,7 @@ mod tests {
             None,
             Priority::High,
             Duration::from_secs(5),
+            None,
         );
         assert!(extra.poll(&registry).is_none());
         assert_eq!(registry.scheduler.state.lock().unwrap().dispatches, 1);
@@ -219,6 +226,7 @@ mod tests {
             None,
             Priority::Low,
             Duration::from_secs(5),
+            None,
         );
         let high = registry.scheduler.register(
             "m",
@@ -227,6 +235,7 @@ mod tests {
             None,
             Priority::High,
             Duration::from_secs(5),
+            None,
         );
         let second = registry.scheduler.register(
             "m",
@@ -235,6 +244,7 @@ mod tests {
             None,
             Priority::High,
             Duration::from_secs(5),
+            None,
         );
         assert!(low.poll(&registry).is_none());
         drop(held);
@@ -261,6 +271,7 @@ mod tests {
             None,
             Priority::High,
             Duration::from_secs(5),
+            None,
         );
         let low = registry.scheduler.register(
             "m",
@@ -269,6 +280,7 @@ mod tests {
             None,
             Priority::Low,
             Duration::from_secs(5),
+            None,
         );
         assert!(low.poll(&registry).is_none());
         drop(high);
@@ -290,6 +302,7 @@ mod tests {
             None,
             Priority::High,
             Duration::ZERO,
+            None,
         );
         assert!(matches!(
             high.poll(&registry),
@@ -304,6 +317,7 @@ mod tests {
             None,
             Priority::High,
             Duration::from_secs(5),
+            None,
         );
         assert!(waiting.poll(&registry).is_none());
         drop(waiting);
@@ -315,6 +329,7 @@ mod tests {
             None,
             Priority::Low,
             Duration::from_secs(5),
+            None,
         );
         assert!(low.poll(&registry).unwrap().is_ok());
         assert_eq!(registry.scheduler.pending(), 0);
@@ -331,6 +346,7 @@ mod tests {
             None,
             Priority::High,
             Duration::from_millis(1),
+            None,
         );
         assert!(ticket.poll(&registry).is_none());
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -352,6 +368,7 @@ mod tests {
             None,
             Priority::High,
             Duration::from_secs(5),
+            None,
         );
         let low = registry.scheduler.register(
             "m",
@@ -360,6 +377,7 @@ mod tests {
             None,
             Priority::Low,
             Duration::from_secs(5),
+            None,
         );
         assert!(low.poll(&registry).unwrap().is_ok());
         assert!(matches!(

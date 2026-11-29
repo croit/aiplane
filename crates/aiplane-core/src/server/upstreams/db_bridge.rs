@@ -184,6 +184,7 @@ mod tests {
         snap.backends.insert(
             "gpu-01".into(),
             BackendRow {
+                quantization: None,
                 provider: Default::default(),
                 priority: Default::default(),
                 name: "gpu-01".into(),
@@ -246,6 +247,7 @@ mod tests {
         snap.backends.insert(
             "b".into(),
             BackendRow {
+                quantization: None,
                 provider: Default::default(),
                 priority: Default::default(),
                 name: "b".into(),
@@ -306,6 +308,7 @@ mod tests {
         snap.backends.insert(
             "b".into(),
             BackendRow {
+                quantization: None,
                 provider: Default::default(),
                 priority: Default::default(),
                 name: "b".into(),

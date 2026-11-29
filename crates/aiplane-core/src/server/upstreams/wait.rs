@@ -66,10 +66,34 @@ pub async fn route_or_wait(
     affinity: Option<&super::affinity::AffinityHint>,
     priority: Option<crate::server::priority::Priority>,
 ) -> Result<Acquired, RouteError> {
+    route_or_wait_with_context(
+        registry, model, kind, access, budget, affinity, priority, None,
+    )
+    .await
+}
+
+/// Like `route_or_wait`, retaining the round's context requirement across retries.
+#[allow(clippy::too_many_arguments)]
+pub async fn route_or_wait_with_context(
+    registry: &UpstreamRegistry,
+    model: &str,
+    kind: PoolKind,
+    access: &PoolAccess,
+    budget: Duration,
+    affinity: Option<&super::affinity::AffinityHint>,
+    priority: Option<crate::server::priority::Priority>,
+    context_tokens: Option<i64>,
+) -> Result<Acquired, RouteError> {
     if let Some(priority) = priority {
-        let ticket = registry
-            .scheduler
-            .register(model, kind, access, affinity, priority, budget);
+        let ticket = registry.scheduler.register(
+            model,
+            kind,
+            access,
+            affinity,
+            priority,
+            budget,
+            context_tokens,
+        );
         loop {
             if let Some(result) = ticket.poll(registry) {
                 return result;
@@ -80,19 +104,21 @@ pub async fn route_or_wait(
     let deadline = Instant::now() + budget;
     let mut parked_since: Option<Instant> = None;
     loop {
-        let err = match registry.route_access_affine(model, kind, access, affinity) {
-            Ok(acquired) => {
-                if let Some(since) = parked_since {
-                    tracing::info!(
-                        model,
-                        waited_ms = since.elapsed().as_millis() as u64,
-                        "upstream recovered — releasing the parked request"
-                    );
+        let err =
+            match registry.route_access_with_context(model, kind, access, affinity, context_tokens)
+            {
+                Ok(acquired) => {
+                    if let Some(since) = parked_since {
+                        tracing::info!(
+                            model,
+                            waited_ms = since.elapsed().as_millis() as u64,
+                            "upstream recovered — releasing the parked request"
+                        );
+                    }
+                    return Ok(acquired);
                 }
-                return Ok(acquired);
-            }
-            Err(e) => e,
-        };
+                Err(e) => e,
+            };
         // Only a capacity/health failure is worth waiting on; an unknown or
         // forbidden model will not become known by waiting.
         if !matches!(err, RouteError::Acquire(_)) || Instant::now() >= deadline {

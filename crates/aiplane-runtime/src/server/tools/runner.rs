@@ -104,6 +104,10 @@ const TOOL_STUB_PREVIEW_CHARS: usize = 300;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoopError {
+    #[error("{0}")]
+    RateLimited(aiplane_core::server::limits::LimitExceeded),
+    #[error(transparent)]
+    Route(#[from] aiplane_core::server::upstreams::RouteError),
     #[error("malformed chat-completion request body: {0}")]
     MalformedRequest(String),
     #[error("upstream returned malformed JSON: {0}")]
@@ -135,6 +139,8 @@ impl LoopError {
     /// [`RouteError::status_and_message`]: aiplane_core::server::upstreams::registry::RouteError::status_and_message
     pub fn status_and_message(&self) -> (u16, String) {
         match self {
+            Self::Route(error) => error.status_and_message(),
+            Self::RateLimited(limit) => (429, limit.to_string()),
             Self::MalformedRequest(m) => (400, m.clone()),
             Self::Upstream(m) => (503, m.clone()),
             Self::MalformedUpstream(m) => (500, format!("upstream returned unparseable JSON: {m}")),

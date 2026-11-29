@@ -9,6 +9,7 @@ use std::path::Path;
 
 fn backend(name: &str, provider: ProviderKind) -> BackendRow {
     BackendRow {
+        quantization: None,
         provider,
         priority: Default::default(),
         name: name.into(),

@@ -378,3 +378,9 @@ admin-error-unknown-groups = { $count ->
 
 admin-served-by = servi par { $pools }
 admin-served-by-open = Ouvrir ce modèle sur le tableau des upstreams
+
+backends-field-quantization = Quantification
+backends-field-quantization-help = Facultatif. Utilisée si le serveur ne signale aucune quantification.
+backends-model-context = Contexte de { $tokens } jetons
+backends-quantization-invalid = Saisissez au maximum 48 caractères, sans caractères de contrôle.
+backends-model-context-unreported = Contexte non signalé

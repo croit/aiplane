@@ -196,6 +196,7 @@ impl BackendProfile {
 /// applied on top of this.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Detected {
+    pub quantization: Option<String>,
     pub priority_mapping: Option<crate::server::priority::PriorityMapping>,
     pub profile: BackendProfile,
     /// Context windows this round read, by model id.
@@ -381,6 +382,9 @@ pub async fn detect(
         return Some(Detected {
             priority_mapping: info.as_ref().and_then(sglang_priority_mapping),
             profile: BackendProfile::SgLang,
+            quantization: info
+                .as_ref()
+                .and_then(|info| reported_quantization(info.get("quantization")?)),
             context_windows: models_windows,
             thinking_budget: strict_thinking.then_some(ThinkingBudget::CustomParams),
             version: info
@@ -615,6 +619,28 @@ pub fn read_models(body: &serde_json::Value) -> Option<(HashSet<String>, HashMap
     Some((ids, windows))
 }
 
+pub(super) fn read_model_quantizations(body: &serde_json::Value) -> HashMap<String, String> {
+    body.get("data")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let id = row.get("id")?.as_str()?;
+            let quantization = reported_quantization(row.get("quantization")?)?;
+            Some((id.to_string(), quantization))
+        })
+        .collect()
+}
+
+fn reported_quantization(value: &serde_json::Value) -> Option<String> {
+    let label = value.as_str()?.trim();
+    (!label.is_empty()
+        && !["none", "auto", "unknown"]
+            .iter()
+            .any(|unknown| label.eq_ignore_ascii_case(unknown)))
+    .then(|| label.to_owned())
+}
+
 fn read_typesafe_models(body: &serde_json::Value) -> Option<HashSet<String>> {
     let models = body.get("models")?.as_array()?;
     Some(
@@ -761,6 +787,19 @@ mod tests {
         assert_eq!(server_root("http://h:8080"), "http://h:8080");
         // A path that merely contains "v1" is not the prefix.
         assert_eq!(server_root("http://h/v1beta"), "http://h/v1beta");
+    }
+
+    #[test]
+    fn quantization_requires_explicit_backend_metadata() {
+        let models = json!({"data": [
+            {"id": "name-only-NVFP4"},
+            {"id": "reported", "quantization": "fp8"},
+            {"id": "automatic", "quantization": "auto"}
+        ]});
+        assert_eq!(
+            read_model_quantizations(&models),
+            HashMap::from([("reported".into(), "fp8".into())])
+        );
     }
 
     #[test]

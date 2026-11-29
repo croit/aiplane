@@ -166,6 +166,7 @@ pub struct Backend {
     /// operator has to notice the field exists before they can set it, and
     /// the backend already knows the answer.
     context_windows: RwLock<HashMap<String, i64>>,
+    model_quantizations: RwLock<HashMap<String, String>>,
     /// What the last identification round made of this server, and what it
     /// said about itself — see `upstreams::profile`. Observed, never
     /// configured.
@@ -225,6 +226,7 @@ impl Backend {
             aliases,
             disabled_aliases: RwLock::new(HashSet::new()),
             context_windows: RwLock::new(HashMap::new()),
+            model_quantizations: RwLock::new(HashMap::new()),
             detected: RwLock::new(Detected::default()),
         };
         // Evaluate against the config-model set now, so a bare alias declared
@@ -414,6 +416,29 @@ impl Backend {
         if let Ok(mut guard) = self.context_windows.write() {
             *guard = windows;
         }
+    }
+
+    pub(super) fn set_model_quantizations(&self, values: HashMap<String, String>) {
+        if let Ok(mut guard) = self.model_quantizations.write() {
+            *guard = values;
+        }
+    }
+
+    /// Explicitly reported weight quantization for a model this backend serves.
+    pub fn model_quantization(&self, model: &str) -> Option<String> {
+        if !self.serves_real(model) {
+            return None;
+        }
+        self.model_quantizations
+            .read()
+            .ok()
+            .and_then(|models| models.get(model).cloned())
+            .or_else(|| {
+                if self.sole_model().as_deref() != Some(model) {
+                    return None;
+                }
+                self.detected.read().ok()?.quantization.clone()
+            })
     }
 
     /// Record what a detection round learned, wholesale.
@@ -1082,6 +1107,15 @@ impl Pool {
             .iter()
             .filter(|b| b.is_available() && b.serves_model(model))
             .collect();
+        self.acquire_from(model, affinity, &candidates)
+    }
+
+    fn acquire_from(
+        &self,
+        model: &str,
+        affinity: Option<&super::affinity::AffinityHint>,
+        candidates: &[&Arc<Backend>],
+    ) -> Result<Acquired, AcquireError> {
         if candidates.is_empty() {
             return Err(AcquireError::NoHealthyBackend {
                 pool: self.name.clone(),
@@ -1090,15 +1124,15 @@ impl Pool {
 
         let hint = affinity.filter(|h| !h.is_empty());
         let ordered = match (self.strategy, hint) {
-            (PickerStrategy::RoundRobin, _) => self.pick_round_robin(&candidates),
+            (PickerStrategy::RoundRobin, _) => self.pick_round_robin(candidates),
             (PickerStrategy::PrefixAffinity, Some(hint)) => {
-                self.pick_prefix_affinity(&candidates, hint)
+                self.pick_prefix_affinity(candidates, hint)
             }
             // Nothing to be affine to (embeddings, OCR, a body with no prompt):
             // fall back to load, which is the honest answer — pinning such
             // traffic to one backend would be affinity in name only.
             (PickerStrategy::PrefixAffinity, None) | (PickerStrategy::LeastInflight, _) => {
-                self.pick_least_inflight(&candidates)
+                self.pick_least_inflight(candidates)
             }
         };
 
@@ -2443,6 +2477,190 @@ impl UpstreamRegistry {
         }
     }
 
+    /// Route a chat round using the backend windows of a heterogeneous alias.
+    pub fn route_access_with_context(
+        &self,
+        model: &str,
+        kind: PoolKind,
+        access: &PoolAccess,
+        affinity: Option<&super::affinity::AffinityHint>,
+        context_tokens: Option<i64>,
+    ) -> Result<Acquired, RouteError> {
+        let Some(tokens) = context_tokens.filter(|_| kind == PoolKind::Chat) else {
+            return self.route_access_affine(model, kind, access, affinity);
+        };
+
+        // Include offline replicas when establishing a window. A request
+        // that fits an offline backend belongs in the existing wait queue.
+        let data = self.data();
+        let mut tiers = std::collections::BTreeMap::new();
+        for pool in data
+            .pools
+            .values()
+            .filter(|p| Self::reaches_chat_alias(p, model, access))
+        {
+            for backend in &pool.backends {
+                if let Some(window) = Self::alias_window(backend, model) {
+                    tiers
+                        .entry((window, &pool.name))
+                        .or_insert_with(|| (pool, Vec::new()))
+                        .1
+                        .push(backend);
+                }
+            }
+        }
+        let Some((max, _)) = tiers.keys().next_back() else {
+            return Err(RouteError::UnknownModel(model.to_owned()));
+        };
+        if tokens > *max {
+            return Err(RouteError::ContextLengthExceeded { tokens, max: *max });
+        }
+
+        let mut unavailable = None;
+        for ((window, _), (pool, backends)) in tiers {
+            if window < tokens {
+                continue;
+            }
+            let eligible: Vec<_> = backends.into_iter().filter(|b| b.is_available()).collect();
+            match pool.acquire_from(model, affinity, &eligible) {
+                Ok(acquired) => {
+                    if acquired
+                        .backend()
+                        .context_window(acquired.resolved_model())
+                        .is_some_and(|actual| {
+                            actual >= tokens && acquired.resolved_model() != model
+                        })
+                    {
+                        return Ok(acquired);
+                    }
+                    // The model or its window was refreshed during selection.
+                    unavailable = Some(AcquireError::NoHealthyBackend {
+                        pool: pool.name.clone(),
+                    });
+                }
+                Err(error @ AcquireError::Saturated { .. }) => {
+                    unavailable = Some(error);
+                }
+                Err(error) => {
+                    unavailable.get_or_insert(error);
+                }
+            }
+        }
+        Err(RouteError::Acquire(unavailable.unwrap_or_else(|| {
+            AcquireError::NoHealthyBackend {
+                pool: model.to_owned(),
+            }
+        })))
+    }
+
+    /// Estimate a chat round's context demand when its alias has unequal windows.
+    ///
+    /// A media part's token count depends on upstream preprocessing. Use the
+    /// largest known window for these rounds instead of counting encoded bytes.
+    pub fn chat_context_requirement(
+        &self,
+        model: &str,
+        access: &PoolAccess,
+        request: &serde_json::Value,
+    ) -> Option<i64> {
+        let (_, max) = self.alias_context_range(model, access)?;
+        let messages = request.get("messages")?.as_array()?;
+        let has_media = messages.iter().any(|message| {
+            message
+                .get("content")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|parts| {
+                    parts.iter().any(|part| {
+                        part.get("type").and_then(serde_json::Value::as_str) != Some("text")
+                    })
+                })
+        });
+        let output = ["max_completion_tokens", "max_tokens"]
+            .into_iter()
+            .find_map(|key| request.get(key).and_then(serde_json::Value::as_i64))
+            .filter(|tokens| *tokens > 0)
+            .unwrap_or(1024);
+        if has_media {
+            return Some(max.max(output));
+        }
+        let bytes = ["messages", "tools", "response_format", "documents"]
+            .into_iter()
+            .filter_map(|key| request.get(key))
+            .map(|value| value.to_string().len() as i64)
+            .sum::<i64>();
+        let framing = 8 * messages.len() as i64 + 32;
+        Some(
+            output
+                .saturating_add(bytes / 3 + framing)
+                .min(max)
+                .max(output),
+        )
+    }
+
+    /// Exclude the rejected backend's context tier after an explicit upstream overflow.
+    pub fn wider_context_requirement(
+        &self,
+        model: &str,
+        access: &PoolAccess,
+        acquired: &Acquired,
+        status: u16,
+        body: &[u8],
+    ) -> Option<i64> {
+        let (_, max) = self.alias_context_range(model, access)?;
+        let window = acquired
+            .backend()
+            .context_window(acquired.resolved_model())?;
+        if window >= max
+            || !super::error_classify::context_overflow(status, &String::from_utf8_lossy(body))
+        {
+            return None;
+        }
+        tracing::debug!(
+            model,
+            backend = %acquired.backend().name,
+            context_window = window,
+            "upstream rejected the context; retrying on a larger window"
+        );
+        Some(window + 1)
+    }
+
+    fn reaches_chat_alias(pool: &Pool, model: &str, access: &PoolAccess) -> bool {
+        pool.kind == PoolKind::Chat
+            && access.reaches(pool, model)
+            && access.allowlist_reaches(pool, model)
+    }
+
+    fn alias_window(backend: &Backend, model: &str) -> Option<i64> {
+        let real = backend.resolve(model)?;
+        (real != model)
+            .then(|| backend.context_window(&real))
+            .flatten()
+    }
+
+    fn alias_context_range(&self, model: &str, access: &PoolAccess) -> Option<(i64, i64)> {
+        let data = self.data();
+        let mut windows = data
+            .pools
+            .values()
+            .filter(|pool| Self::reaches_chat_alias(pool, model, access))
+            .flat_map(|pool| &pool.backends)
+            .filter_map(|backend| Self::alias_window(backend, model));
+        let first = windows.next()?;
+        let (min, max) = windows.fold((first, first), |(min, max), window| {
+            (min.min(window), max.max(window))
+        });
+        (min != max).then_some((min, max))
+    }
+
+    /// The largest confirmed window of an accessible alias with unequal backend limits.
+    pub fn heterogeneous_alias_context_window(
+        &self,
+        model: &str,
+        access: &PoolAccess,
+    ) -> Option<i64> {
+        self.alias_context_range(model, access).map(|(_, max)| max)
+    }
+
     /// Whether any pool of `kind` has this model selected but hidden by a
     /// policy overlay. See [`Backend::policy_hides`].
     fn policy_hides_model(&self, model: &str, kind: PoolKind) -> bool {
@@ -2694,6 +2912,10 @@ pub enum RouteError {
     UnknownModel(String),
     #[error("the API token used for this request is not allowed to use model `{0}`")]
     ModelNotAllowed(String),
+    #[error(
+        "The request needs {tokens} tokens, but the largest available context window is {max}. Shorten the prompt or lower the output limit."
+    )]
+    ContextLengthExceeded { tokens: i64, max: i64 },
     #[error(transparent)]
     Acquire(AcquireError),
 }
@@ -2725,6 +2947,7 @@ impl RouteError {
                      `{m}`. Its allowed models are listed on the /tokens page."
                 ),
             ),
+            Self::ContextLengthExceeded { .. } => (400, self.to_string()),
             Self::Acquire(AcquireError::NoHealthyBackend { pool }) => {
                 (503, format!("no healthy backend in `{pool}`"))
             }
@@ -4486,6 +4709,69 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn aliases_prefer_the_smallest_fitting_backend_and_spill_on_saturation() {
+        let reg = build(vec![(
+            "chat",
+            pool_config(
+                PoolKind::Chat,
+                PickerStrategy::RoundRobin,
+                vec![
+                    backend_alias("large", names(&["qwen"])),
+                    BackendConfig {
+                        max_inflight: 1,
+                        ..backend_alias("small", names(&["qwen"]))
+                    },
+                ],
+            ),
+        )]);
+        seed_models(&reg, "chat", 0, &["m"]);
+        seed_models(&reg, "chat", 1, &["m"]);
+        let pool = reg.pools().pop().unwrap();
+        pool.backends[0].set_context_windows(HashMap::from([("m".into(), 500_000)]));
+        pool.backends[1].set_context_windows(HashMap::from([("m".into(), 65_536)]));
+        let access = PoolAccess::all();
+        let route = |tokens| {
+            reg.route_access_with_context("qwen", PoolKind::Chat, &access, None, Some(tokens))
+        };
+        assert_eq!(
+            reg.heterogeneous_alias_context_window("qwen", &access),
+            Some(500_000)
+        );
+        let request = serde_json::json!({
+            "messages": [{"role":"user", "content":"hello"}],
+            "max_tokens": 65_536,
+        });
+        assert!(
+            reg.chat_context_requirement("qwen", &access, &request)
+                .unwrap()
+                > 65_536
+        );
+        assert_eq!(reg.chat_context_requirement("m", &access, &request), None);
+        let short = route(65_536).unwrap();
+        assert_eq!(short.backend().name, "small");
+        assert_eq!(
+            reg.wider_context_requirement("qwen", &access, &short, 400, b"context_length_exceeded"),
+            Some(65_537)
+        );
+        assert_eq!(
+            reg.wider_context_requirement("qwen", &access, &short, 400, b"invalid temperature"),
+            None
+        );
+        let long = route(65_537).unwrap();
+        assert_eq!(long.backend().name, "large");
+        assert!(matches!(
+            route(500_001),
+            Err(RouteError::ContextLengthExceeded { .. })
+        ));
+        drop(long);
+        let spill = route(1_000).unwrap();
+        assert_eq!(spill.backend().name, "large");
+        drop(spill);
+        pool.backends[0].set_healthy(false);
+        assert!(matches!(route(65_537), Err(RouteError::Acquire(_))));
+    }
+
     /// Aliases are matched as written. The allowlist is applied to the id the
     /// caller asked for, so picking `qwen` allows the alias and not the
     /// underlying real id when a caller names it. Both appear in the picker
@@ -5672,6 +5958,7 @@ mod tests {
             snap.backends.insert(
                 "b".into(),
                 BackendRow {
+                    quantization: None,
                     provider: Default::default(),
                     priority: Default::default(),
                     name: "b".into(),

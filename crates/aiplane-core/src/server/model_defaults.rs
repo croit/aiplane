@@ -490,6 +490,7 @@ only = ["together"]
         crate::server::db::upstreams_config::upsert_backend(
             &pool,
             &crate::server::db::upstreams_config::BackendRow {
+                quantization: None,
                 provider: crate::server::upstreams::config::ProviderKind::OpenRouter,
                 priority: Default::default(),
                 name: "or".into(),

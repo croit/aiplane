@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { adminDelete, adminJson, adminPut } from '#lib/admin-client.js';
-	import { t } from '#lib/i18n.svelte.js';
+	import { n, t } from '#lib/i18n.svelte.js';
 	import SearchableSelect from '#lib/components/SearchableSelect.svelte';
 	import {
 		aliasNameProblem,
@@ -251,6 +251,12 @@
 										{/if}
 										{#if target.served && target.resolves_to && target.resolves_to !== target.target}
 											<span class="text-base-content/50">{target.resolves_to}</span>
+										{/if}
+										{#if target.served}
+											<span class="text-base-content/60">
+												{target.details?.context_window ? t('backends-model-context', { tokens: n(target.details.context_window) }) : t('backends-model-context-unreported')}
+												{#if target.details?.quantization} · {target.details.quantization}{/if}
+											</span>
 										{/if}
 									</li>
 								{/each}

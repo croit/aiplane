@@ -160,6 +160,8 @@ Register its `/auth/callback` address with your identity provider, sign in, and
 connect a model backend under **Models → Upstreams**. Then open Chat, choose a
 model and send a message.
 
+On **Models → Upstreams**, the optional **Quantization** backend field supplies the display value when the upstream does not report it. Chat aliases with unequal reported context windows automatically prefer the smallest suitable backend. [Models and routing](docs/admin/models.md#aliases)
+
 Keep the data volume and session key across container replacements. The key
 also derives the default encryption key for stored credentials, so keep it with
 your backups. For remote access, put AIplane behind HTTPS. See the

@@ -390,3 +390,9 @@ admin-error-unknown-groups = { $count ->
 
 admin-served-by = served by { $pools }
 admin-served-by-open = Open this model on the upstream board
+
+backends-field-quantization = Quantization
+backends-field-quantization-help = Optional. Used when the backend does not report the quantization.
+backends-model-context = { $tokens } tokens of context
+backends-quantization-invalid = Enter up to 48 characters without control characters.
+backends-model-context-unreported = Context unreported

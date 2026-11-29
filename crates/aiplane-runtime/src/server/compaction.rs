@@ -147,7 +147,7 @@ pub async fn maybe_autocompact(
         return;
     }
 
-    let window = model_context_window(state, model)
+    let window = model_context_window(state, model, access)
         .await
         .unwrap_or(cfg.default_context_window);
     let Some(ceiling) = compaction_ceiling(window, cfg.buffer_ratio) else {
@@ -207,6 +207,13 @@ pub async fn compaction_target(
         }
         _ => (requested.to_string(), access.resolving()),
     };
+    if state
+        .upstreams
+        .heterogeneous_alias_context_window(&routing_model, &access)
+        .is_some()
+    {
+        return (routing_model, access);
+    }
     let model = state
         .upstreams
         .resolve_model_for(&routing_model, PoolKind::Chat, &access)
@@ -219,7 +226,17 @@ pub async fn compaction_target(
 /// global default. Keyed on the resolved real model id (the caller maps any
 /// alias first), matching how reasoning config and cost accounting key on it —
 /// an alias carries no settings of its own.
-pub(crate) async fn model_context_window(state: &RamaState, model: &str) -> Option<i64> {
+pub(crate) async fn model_context_window(
+    state: &RamaState,
+    model: &str,
+    access: &PoolAccess,
+) -> Option<i64> {
+    if let Some(window) = state
+        .upstreams
+        .heterogeneous_alias_context_window(model, access)
+    {
+        return Some(window);
+    }
     let row = model_defaults::get(&state.db, model).await.ok().flatten();
     known_context_window(row.as_ref(), &state.upstreams, model)
 }
@@ -312,7 +329,7 @@ async fn run_compaction(
     // The keep window is bounded by the ceiling, not just by the setting: on a
     // small model the configured 15k would leave the checkpoint no room and
     // make every following turn fold again.
-    let window = model_context_window(state, model)
+    let window = model_context_window(state, model, access)
         .await
         .unwrap_or(cfg.default_context_window);
     let ceiling = compaction_ceiling(window, cfg.buffer_ratio)

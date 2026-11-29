@@ -3625,15 +3625,16 @@ async fn groups_save_sets_clears_and_preserves_independent_agent_management() {
 async fn model_aliases_are_edited_in_one_global_view() {
     let (state, cookie) = setup().await;
     let app = router(state);
-    for (name, model) in [("gpu-a", "model-a"), ("gpu-b", "model-b")] {
+    for (name, model, quantization) in [
+        ("gpu-a", "model-a", Some("NVFP4")),
+        ("gpu-b", "model-b", None),
+    ] {
         let saved = app
             .serve(req(
                 Method::PUT,
                 "/api/v0/admin/backends",
                 &cookie,
-                Some(format!(
-                    r#"{{"name":"{name}","base_url":"http://127.0.0.1:9/v1","models":["{model}"]}}"#
-                )),
+                Some(serde_json::json!({"name":name,"base_url":"http://127.0.0.1:9/v1","models":[model],"quantization":quantization}).to_string()),
             ))
             .await
             .unwrap();
@@ -3702,8 +3703,8 @@ async fn model_aliases_are_edited_in_one_global_view() {
         serde_json::json!([{
             "name": "fast",
             "targets": [
-                { "backend": "gpu-a", "target": "model-a", "resolves_to": "model-a", "served": true },
-                { "backend": "gpu-b", "target": null, "resolves_to": "model-b", "served": true },
+                { "backend": "gpu-a", "target": "model-a", "resolves_to": "model-a", "served": true, "details": {"context_window": null, "quantization": "NVFP4"} },
+                { "backend": "gpu-b", "target": null, "resolves_to": "model-b", "served": true, "details": {"context_window": null, "quantization": null} },
             ],
         }])
     );
@@ -3734,6 +3735,7 @@ async fn model_aliases_are_edited_in_one_global_view() {
         .unwrap();
     let listed: serde_json::Value = serde_json::from_str(&body(listed).await).unwrap();
     assert_eq!(listed["aliases"][0]["targets"].as_array().unwrap().len(), 2);
+    assert!(listed["aliases"][0]["targets"][0]["details"]["quantization"].is_null());
 
     // A second save replaces the name's targets wholesale.
     let saved = app

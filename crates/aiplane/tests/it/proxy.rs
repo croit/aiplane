@@ -145,6 +145,7 @@ async fn v1_chat_completions_overrides_a_client_provider_block_with_the_openrout
     upstreams_config::upsert_backend(
         &state.db,
         &BackendRow {
+            quantization: None,
             provider: ProviderKind::OpenRouter,
             priority: Default::default(),
             name: "mock".into(),
@@ -1479,7 +1480,7 @@ async fn state_with_backend_api_key(
 /// A `kind` pool whose single backend answers to the bare alias `qwen` and
 /// serves the real id `model-a`.
 async fn state_with_alias_pool(
-    upstream_url: &str,
+    upstream_urls: &[String],
     kind: PoolKind,
 ) -> aiplane::rama_server::RamaState {
     use std::collections::HashMap;
@@ -1509,26 +1510,32 @@ async fn state_with_alias_pool(
             kind,
             strategy: PickerStrategy::RoundRobin,
             models: Vec::new(),
-            backend: vec![BackendConfig {
-                provider: Default::default(),
-                priority: Default::default(),
-                alias: HashMap::from([("qwen".into(), None)]),
-                supports_edit: false,
-                extra_headers: Default::default(),
-                enabled: true,
-                name: "mock".into(),
-                base_url: upstream_url.into(),
-                api_key_env: None,
-                api_key: None,
-                weight: 1,
-                max_inflight: 16,
-                health_path: "/models".into(),
-                models: Vec::new(),
-            }],
+            backend: upstream_urls
+                .iter()
+                .enumerate()
+                .map(|(index, url)| BackendConfig {
+                    provider: Default::default(),
+                    priority: Default::default(),
+                    alias: HashMap::from([("qwen".into(), None)]),
+                    supports_edit: false,
+                    extra_headers: Default::default(),
+                    enabled: true,
+                    name: format!("mock-{index}"),
+                    base_url: url.clone(),
+                    api_key_env: None,
+                    api_key: None,
+                    weight: 1,
+                    max_inflight: 16,
+                    health_path: "/models".into(),
+                    models: Vec::new(),
+                })
+                .collect(),
         },
     );
     let registry = upstreams::UpstreamRegistry::new(&pools).unwrap();
-    common::seed_pool_models(&registry, "pool", 0, &["model-a"]);
+    for index in 0..upstream_urls.len() {
+        common::seed_pool_models(&registry, "pool", index, &["model-a"]);
+    }
     let tools = Arc::new(ToolRegistry::new());
     let rbac = Arc::new(Resolver::empty());
     let app = AppState::new(Config::default(), pool.clone(), registry, tools, rbac);
@@ -1538,6 +1545,90 @@ async fn state_with_alias_pool(
         sessions,
         aiplane_core::server::usage::UsageHandle::disabled(),
     )
+}
+
+#[tokio::test]
+async fn chat_alias_routes_by_context_and_retries_explicit_overflow() {
+    let small = MockServer::start().await;
+    let large = MockServer::start().await;
+    for (server, tokens, status, answer) in [
+        (
+            &small,
+            20,
+            200,
+            json!({"choices": [{"message": {"role": "assistant", "content": "small"}}]}),
+        ),
+        (
+            &small,
+            30,
+            400,
+            json!({"error": {"code": "context_length_exceeded"}}),
+        ),
+        (
+            &small,
+            40,
+            400,
+            json!({"error": {"message": "invalid sampling parameter"}}),
+        ),
+        (
+            &large,
+            30,
+            200,
+            json!({"choices": [{"message": {"role": "assistant", "content": "retried"}}]}),
+        ),
+        (
+            &large,
+            70_000,
+            200,
+            json!({"choices": [{"message": {"role": "assistant", "content": "large"}}]}),
+        ),
+    ] {
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .and(wiremock::matchers::body_partial_json(
+                json!({"model": "model-a", "max_tokens": tokens}),
+            ))
+            .respond_with(ResponseTemplate::new(status).set_body_json(answer))
+            .expect(1)
+            .mount(server)
+            .await;
+    }
+    let state = state_with_alias_pool(&[small.uri(), large.uri()], PoolKind::Chat).await;
+    let pool = state.upstreams.pools().pop().unwrap();
+    pool.backends[0].set_context_windows(std::collections::HashMap::from([(
+        "model-a".into(),
+        65_536,
+    )]));
+    pool.backends[1].set_context_windows(std::collections::HashMap::from([(
+        "model-a".into(),
+        500_000,
+    )]));
+    let bearer = common::seed_user_with_token(&state, "alice").await;
+    let app = common::app(state);
+    for (tokens, status, backend) in [
+        (20, StatusCode::OK, Some("mock-0")),
+        (30, StatusCode::OK, Some("mock-1")),
+        (40, StatusCode::BAD_REQUEST, None),
+        (70_000, StatusCode::OK, Some("mock-1")),
+        (500_001, StatusCode::BAD_REQUEST, None),
+    ] {
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri("/v1/chat/completions")
+            .header("authorization", format!("Bearer {bearer}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"model":"qwen", "max_tokens":tokens, "messages":[{"role":"user","content":"Hi"}]}).to_string()))
+            .unwrap();
+        let response = app.serve(request).await.unwrap();
+        assert_eq!(response.status(), status, "requested output {tokens}");
+        assert_eq!(
+            response
+                .headers()
+                .get("x-gateway-backend")
+                .and_then(|value| value.to_str().ok()),
+            backend
+        );
+    }
 }
 
 #[tokio::test]
@@ -1557,7 +1648,7 @@ async fn v1_chat_alias_rewrites_model_and_sets_resolved_header() {
         .mount(&upstream)
         .await;
 
-    let state = state_with_alias_pool(&upstream.uri(), PoolKind::Chat).await;
+    let state = state_with_alias_pool(&[upstream.uri()], PoolKind::Chat).await;
     let bearer = common::seed_user_with_token(&state, "alice").await;
     let app = common::app(state);
 
@@ -1743,7 +1834,7 @@ async fn v1_rerank_alias_rewrites_model_and_sets_resolved_header() {
         .mount(&upstream)
         .await;
 
-    let state = state_with_alias_pool(&upstream.uri(), PoolKind::Rerank).await;
+    let state = state_with_alias_pool(&[upstream.uri()], PoolKind::Rerank).await;
     let bearer = common::seed_user_with_token(&state, "alice").await;
     let app = common::app(state);
 

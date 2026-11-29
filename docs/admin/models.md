@@ -80,7 +80,11 @@ For a known model, AIplane skips unhealthy or drained backends and routes to a h
 
 ## Aliases
 
-Open **Aliases** to manage the client-facing names independently of the backends that serve them. An alias is a name plus one or more targets; a target is a backend and either a concrete real model on that backend or **Sole model**, which binds to whatever single model the backend serves and survives a model swap. Add the same alias to several backends and a request for it load-balances across them through the pool for the request's kind, exactly as if they advertised one shared model id. Both the alias and the real model id remain routable.
+Open **Aliases** to manage the client-facing names independently of the backends that serve them. An alias is a name plus one or more targets; a target is a backend and either a concrete real model on that backend or **Sole model**, which binds to whatever single model the backend serves and survives a model swap. Assign an alias to several backends to let the pool route requests among its targets. Both the alias and the real model id remain routable.
+
+Chat aliases with different reported context windows automatically prefer the smallest backend that fits the request. AIplane estimates the full prompt including tool schemas and results, then adds the requested output budget or a reserve. If a smaller backend is busy, the next fitting backend can serve the call. If an upstream explicitly rejects the context length before delivering a response, AIplane can retry that round on a backend with a larger confirmed window. The alias stays the same as a conversation grows. The chat context indicator and the API model catalog use the largest confirmed window the caller can access.
+
+The Upstreams details and Alias target rows show the context reported for each backend and model. An explicit quantization reported by the backend takes precedence over the optional **Quantization** field in the backend editor. Leave the field empty to show only reported values. Model names have no effect on the displayed quantization.
 
 The list shows each target's current state: **resolves** when a request would reach a model now, **target not served** when it would not (the model disappeared, or a sole-model binding found zero or several models). A broken target is a warning, not a save error — the alias can be prepared before the model is loaded. An alias name may not collide with a real model id, because the real id always wins and the alias would route nowhere. Each backend appears at most once per alias.
 

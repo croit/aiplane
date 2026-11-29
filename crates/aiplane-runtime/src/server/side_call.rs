@@ -538,22 +538,28 @@ async fn send(
     // target is a backend and a real model on it, and routing the id lets any
     // pool serving that id take the call instead. The backend's own answer to
     // the name is what the body carries, below.
-    let acquired = aiplane_core::server::upstreams::route_or_wait(
+    let context = state.upstreams.chat_context_requirement(
+        &target.model,
+        &access,
+        &json!({"messages": messages, "max_tokens": call.max_tokens}),
+    );
+    let acquired = aiplane_core::server::upstreams::route_or_wait_with_context(
         &state.upstreams,
         &target.model,
         PoolKind::Chat,
         &access,
-        if priority.is_some() {
+        if priority.is_some() || context.is_some() {
             state.upstream_wait()
         } else {
             std::time::Duration::ZERO
         },
         None,
         priority,
+        context,
     )
     .await
     .map_err(failed)?;
-    if priority.is_some() {
+    if priority.is_some() || context.is_some() {
         let dispatch_access = live_model_access(
             state,
             &payer.principal,
@@ -566,6 +572,12 @@ async fn send(
         .map_err(failed)?;
         crate::server::model_route::validate_acquired_access(state, &dispatch_access, &acquired)
             .map_err(failed)?;
+    }
+    if acquired.resolved_model() != billing_model {
+        if let Some(exceeded) = payer.over_budget(state, acquired.resolved_model()).await {
+            return Err(SideCallError::OverBudget(exceeded));
+        }
+        exchange.model = Some(acquired.resolved_model().to_owned());
     }
     let backend = acquired.backend();
     let mut body = json!({

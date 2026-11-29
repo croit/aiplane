@@ -378,3 +378,9 @@ admin-error-unknown-groups = { $count ->
 
 admin-served-by = обслуживается { $pools }
 admin-served-by-open = Открыть эту модель на доске апстримов
+
+backends-field-quantization = Квантование
+backends-field-quantization-help = Необязательно. Используется, если сервер не сообщает тип квантования.
+backends-model-context = Контекст: { $tokens } токенов
+backends-quantization-invalid = Введите не более 48 символов без управляющих символов.
+backends-model-context-unreported = Контекст не указан

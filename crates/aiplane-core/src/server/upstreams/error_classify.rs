@@ -81,6 +81,40 @@ fn is_structured_output_rejection(body: &str) -> bool {
         || (body.contains("structured output") && says_unsupported(body))
 }
 
+/// Whether an upstream rejection is "the prompt is bigger than the context
+/// window" rather than any other bad request.
+///
+/// There is no status code or error code for this — every OpenAI-compatible
+/// backend reports it as a plain 400 with prose — so it is matched on the
+/// wording the implementations actually use: vLLM and OpenAI both say
+/// "maximum context length", llama.cpp and TGI phrase it around "context
+/// window"/"context size", and several say "too long"/"too many tokens".
+/// Matched case-insensitively and only on 400/413, since a false positive
+/// replaces a real error message with misleading advice.
+pub fn context_overflow(status: u16, body: &str) -> bool {
+    if status != 400 && status != 413 {
+        return false;
+    }
+    let body = body.to_ascii_lowercase();
+    [
+        "maximum context length",
+        "exceeds the context window",
+        "exceeded the context window",
+        "context window exceeded",
+        "context window is too",
+        "exceeds the model's context length",
+        "exceeds the maximum context length",
+        "longer than the model's context length",
+        "context size exceeded",
+        "exceeds the context size",
+        "context_length_exceeded",
+    ]
+    .iter()
+    .any(|needle| body.contains(needle))
+        || (body.contains("too long") && body.contains("token"))
+        || body.contains("too many tokens")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,5 +192,35 @@ mod tests {
         let body =
             r#"{"error":{"message":"response_format json_schema is invalid: missing 'schema'"}}"#;
         assert_eq!(classify_error(400, body), None);
+    }
+
+    #[test]
+    fn context_overflow_recognises_the_backends_we_run() {
+        // vLLM / OpenAI — the exact body from the reported failure.
+        assert!(context_overflow(
+            400,
+            r#"{"error":{"message":"This model's maximum context length is 262144 tokens. However, you requested 0 output tokens and your prompt contains at least 262145 input tokens"}}"#
+        ));
+        assert!(context_overflow(400, "context_length_exceeded"));
+        assert!(context_overflow(400, "the input is too long: 5000 tokens"));
+        assert!(context_overflow(413, "Requested context window exceeded"));
+    }
+
+    /// A false positive replaces a real, actionable error with misleading
+    /// advice, so everything else must fall through verbatim.
+    #[test]
+    fn other_bad_requests_are_left_alone() {
+        assert!(!context_overflow(
+            400,
+            r#"{"error":"unknown model 'gpt-9'"}"#
+        ));
+        assert!(!context_overflow(
+            400,
+            "invalid tool schema: missing `name`"
+        ));
+        assert!(!context_overflow(429, "maximum context length"));
+        assert!(!context_overflow(500, "internal error"));
+        // "too long" about something that isn't tokens.
+        assert!(!context_overflow(400, "field `name` is too long"));
     }
 }

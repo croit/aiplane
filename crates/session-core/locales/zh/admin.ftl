@@ -376,3 +376,9 @@ admin-error-unknown-groups = { $count ->
 
 admin-served-by = 由 { $pools } 提供
 admin-served-by-open = 在上游面板中打开此模型
+
+backends-field-quantization = 量化
+backends-field-quantization-help = 选填。后端未报告量化方式时使用此值。
+backends-model-context = 上下文 { $tokens } 个词元
+backends-quantization-invalid = 请输入不超过 48 个字符，且不含控制字符。
+backends-model-context-unreported = 未报告上下文

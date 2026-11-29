@@ -192,6 +192,34 @@ pub(crate) async fn limit_exceeded_for_model(
         .await
 }
 
+/// Keep the per-model quota check and usage record tied to the model selected
+/// for this round when a heterogeneous alias resolves to more than one id.
+async fn chat_record_for_backend(
+    state: &RamaState,
+    user: &UserCtx,
+    record: &RecordParams,
+    acquired: &Acquired,
+) -> Result<RecordParams, LoopError> {
+    let model = acquired.resolved_model();
+    if model == record.model {
+        return Ok(record.clone());
+    }
+    let enforce_limits = state
+        .upstreams
+        .enforce_limits_for_model(model, PoolKind::Chat);
+    if let Some(exceeded) = Caller::Bearer(user)
+        .limit_exceeded(state, model, enforce_limits)
+        .await
+    {
+        return Err(LoopError::RateLimited(exceeded));
+    }
+    Ok(RecordParams {
+        model: model.to_string(),
+        enforce_limits,
+        ..record.clone()
+    })
+}
+
 /// A single-round-trip `/v1` call that passed its limit gate: the slot it is
 /// dispatched on, the model that slot serves, and whether that model's pool
 /// enforces limits.
@@ -553,6 +581,7 @@ const DISPATCH_RETRIES: u32 = 2;
 async fn forward_one_round(
     state: &Arc<RamaState>,
     model: &str,
+    user: &UserCtx,
     access: &aiplane_core::server::upstreams::PoolAccess,
     headers: &HeaderMap,
     rec: &RecordParams,
@@ -560,19 +589,27 @@ async fn forward_one_round(
     served_by: Option<&std::sync::Mutex<Option<String>>>,
 ) -> Result<(u16, Bytes), LoopError> {
     let mut last: Option<LoopError> = None;
+    let mut context = state
+        .upstreams
+        .chat_context_requirement(model, access, &body_value);
     for attempt in 0..=DISPATCH_RETRIES {
         match forward_one_round_once(
             state,
             model,
+            user,
             access,
             headers,
             rec,
             body_value.clone(),
             served_by,
+            context,
         )
         .await
         {
-            Ok((status, _)) if is_retryable_dispatch_status(status) => {
+            Ok((_, _, Some(wider))) if attempt < DISPATCH_RETRIES => {
+                context = Some(wider);
+            }
+            Ok((status, _, _)) if is_retryable_dispatch_status(status) => {
                 tracing::warn!(
                     model,
                     status,
@@ -583,7 +620,7 @@ async fn forward_one_round(
                     "upstream returned HTTP {status}"
                 )));
             }
-            Ok(ok) => return Ok(ok),
+            Ok((status, bytes, _)) => return Ok((status, bytes)),
             Err(LoopError::Upstream(msg)) => {
                 tracing::warn!(
                     model, attempt, error = %msg,
@@ -609,6 +646,7 @@ fn is_retryable_dispatch_status(status: u16) -> bool {
 async fn forward_one_round_once(
     state: &Arc<RamaState>,
     model: &str,
+    user: &UserCtx,
     access: &aiplane_core::server::upstreams::PoolAccess,
     headers: &HeaderMap,
     rec: &RecordParams,
@@ -617,7 +655,8 @@ async fn forward_one_round_once(
     // Only the *first* round writes: that is the round the affinity decision
     // was made for, and on a multi-round turn later rounds may differ.
     served_by: Option<&std::sync::Mutex<Option<String>>>,
-) -> Result<(u16, Bytes), LoopError> {
+    context: Option<i64>,
+) -> Result<(u16, Bytes, Option<i64>), LoopError> {
     // Re-derived per round rather than passed in: the key comes from the system
     // prompt plus the first user turn, which the loop never rewrites, so every
     // round of one tool loop keys identically and stays on the replica holding
@@ -625,34 +664,32 @@ async fn forward_one_round_once(
     // each round resends the whole (growing) conversation.
     let affinity =
         aiplane_core::server::upstreams::affinity::hint_for_request(headers, &body_value);
-    let acquired = if rec.priority.is_some() {
-        aiplane_core::server::upstreams::route_or_wait(
+    let dispatch_model = if context.is_some() { model } else { &rec.model };
+    let acquired = if rec.priority.is_some() || context.is_some() {
+        aiplane_core::server::upstreams::route_or_wait_with_context(
             &state.upstreams,
-            model,
+            dispatch_model,
             PoolKind::Chat,
             access,
             state.upstream_wait(),
             Some(&affinity),
             rec.priority,
+            context,
         )
         .await
-        .map_err(|e| LoopError::Upstream(e.to_string()))?
+        .map_err(LoopError::Route)?
     } else {
         state
             .upstreams
-            .acquire_for_access_affine(model, PoolKind::Chat, access, Some(&affinity))
+            .acquire_for_access_affine(dispatch_model, PoolKind::Chat, access, Some(&affinity))
             .map_err(|e| LoopError::Upstream(e.to_string()))?
     };
+    let rec = chat_record_for_backend(state, user, rec, &acquired).await?;
+    set_model_in_value(&mut body_value, &rec.model);
     state
         .upstreams
         .apply_priority(&acquired, &mut body_value, rec.priority);
     let backend_name = acquired.backend().name.clone();
-    if let Some(cell) = served_by
-        && let Ok(mut slot) = cell.lock()
-        && slot.is_none()
-    {
-        *slot = Some(backend_name.clone());
-    }
     let started = Instant::now();
     let serialized = serde_json::to_vec(&body_value)
         .map_err(|e| LoopError::Upstream(format!("serialise: {e}")))?;
@@ -706,6 +743,18 @@ async fn forward_one_round_once(
             return Err(LoopError::Upstream(e.to_string()));
         }
     };
+    let wider = context.and_then(|_| {
+        state
+            .upstreams
+            .wider_context_requirement(model, access, &acquired, status, &bytes)
+    });
+    if wider.is_none()
+        && let Some(cell) = served_by
+        && let Ok(mut slot) = cell.lock()
+        && slot.is_none()
+    {
+        *slot = Some(backend_name.clone());
+    }
     drop(acquired);
     rec.emit(
         &state.usage,
@@ -714,7 +763,7 @@ async fn forward_one_round_once(
         started,
         tokens_from_bytes(&bytes),
     );
-    Ok((status, bytes))
+    Ok((status, bytes, wider))
 }
 
 /// Byte-faithful `/v1/chat/completions` passthrough for a caller with no
@@ -747,7 +796,14 @@ async fn chat_bytedumb(
     let body =
         aiplane_core::server::model_defaults::apply_defaults_to_bytes(&state.db, real_model, body)
             .await;
-    let body = rewrite_model_in_bytes(body, real_model);
+    let mut context = serde_json::from_slice::<Value>(&body)
+        .ok()
+        .and_then(|request| {
+            state
+                .upstreams
+                .chat_context_requirement(model, access, &request)
+        });
+    let dispatch_model = if context.is_some() { model } else { real_model };
     let rec = RecordParams::v1(
         user,
         UsageKind::Chat,
@@ -762,21 +818,28 @@ async fn chat_bytedumb(
     // ending someone's turn.
     let mut last: Option<String> = None;
     for attempt in 0..=DISPATCH_RETRIES {
-        let acquired = match aiplane_core::server::upstreams::route_or_wait(
+        let acquired = match aiplane_core::server::upstreams::route_or_wait_with_context(
             &state.upstreams,
-            real_model,
+            dispatch_model,
             PoolKind::Chat,
             access,
             state.upstream_wait(),
             Some(&affinity),
             user.priority,
+            context,
         )
         .await
         {
             Ok(a) => a,
             Err(e) => return route_error_response(e),
         };
-        let payload = match forwarded_priority_body(state, &acquired, body.clone(), user.priority) {
+        let actual_model = acquired.resolved_model().to_owned();
+        let round_rec = match chat_record_for_backend(state, user, &rec, &acquired).await {
+            Ok(record) => record,
+            Err(error) => return loop_error_response(error),
+        };
+        let body = rewrite_model_in_bytes(body.clone(), &actual_model);
+        let payload = match forwarded_priority_body(state, &acquired, body, user.priority) {
             Ok(payload) => payload,
             Err(_) => {
                 return error_response(
@@ -793,11 +856,13 @@ async fn chat_bytedumb(
             "chat/completions",
             headers.clone(),
             payload,
-            rec.clone(),
+            round_rec,
+            context.map(|_| (model, access)),
         )
         .await
         {
-            Ok(resp) => return with_resolved_model_header(resp, model, real_model),
+            Ok((_, Some(wider))) if attempt < DISPATCH_RETRIES => context = Some(wider),
+            Ok((resp, _)) => return with_resolved_model_header(resp, model, &actual_model),
             Err(msg) => {
                 tracing::warn!(
                     model = %real_model, attempt, error = %msg,
@@ -956,6 +1021,7 @@ pub async fn chat_completions(State(state): State<Arc<RamaState>>, req: Request)
             state.clone(),
             user.clone(),
             real_model.clone(),
+            routing_model.clone(),
             route_access.clone(),
             parts.headers.clone(),
             client_ip.clone(),
@@ -973,6 +1039,7 @@ pub async fn chat_completions(State(state): State<Arc<RamaState>>, req: Request)
         &state,
         &user,
         &real_model,
+        &routing_model,
         route_access,
         parts.headers,
         client_ip,
@@ -1296,6 +1363,8 @@ pub(crate) fn with_budget_header(mut response: Response, budget_exhausted: bool)
 
 pub(crate) fn loop_error_response(err: LoopError) -> Response {
     match err {
+        LoopError::Route(error) => route_error_response(error),
+        LoopError::RateLimited(limit) => limit_exceeded_response(&limit),
         LoopError::MalformedRequest(m) => {
             error_response(StatusCode::BAD_REQUEST, "invalid_request", &m)
         }
@@ -2076,7 +2145,7 @@ pub async fn list_models(State(state): State<Arc<RamaState>>, req: Request) -> R
     }
     listed.sort_by(|a, b| a.id.cmp(&b.id));
     let facts = ModelFacts::load(&state).await;
-    let data: Vec<Value> = listed.iter().map(|m| facts.object(m)).collect();
+    let data: Vec<Value> = listed.iter().map(|m| facts.object(m, &access)).collect();
     let body = json!({ "object": "list", "data": data });
     (
         StatusCode::OK,
@@ -2140,7 +2209,7 @@ pub async fn retrieve_model(State(state): State<Arc<RamaState>>, req: Request) -
         [("content-type", "application/json")],
         ModelFacts::load_one(&state, &listed.real)
             .await
-            .object(&listed)
+            .object(&listed, &access)
             .to_string(),
     )
         .into_response()
@@ -2261,7 +2330,7 @@ impl ModelFacts {
     /// against, the output cap it applies by default, and the capabilities
     /// an admin confirmed or the gateway learned. Clients such as the
     /// OpenCode plugin size their requests from these.
-    fn object(&self, model: &ListedModel) -> Value {
+    fn object(&self, model: &ListedModel, access: &PoolAccess) -> Value {
         let mut object = json!({
             "id": model.id,
             "object": "model",
@@ -2273,11 +2342,17 @@ impl ModelFacts {
             return object;
         }
         let row = self.defaults.get(&model.real);
-        if let Some(window) = aiplane_runtime::server::compaction::known_context_window(
-            row,
-            &self.upstreams,
-            &model.real,
-        ) {
+        if let Some(window) = self
+            .upstreams
+            .heterogeneous_alias_context_window(&model.id, access)
+            .or_else(|| {
+                aiplane_runtime::server::compaction::known_context_window(
+                    row,
+                    &self.upstreams,
+                    &model.real,
+                )
+            })
+        {
             object["context_window"] = json!(window);
         }
         let Some(row) = row else { return object };
@@ -2585,7 +2660,8 @@ async fn forward_streaming(
     client_headers: HeaderMap,
     body: Bytes,
     rec: RecordParams,
-) -> Result<Response, String> {
+    smart_alias: Option<(&str, &PoolAccess)>,
+) -> Result<(Response, Option<i64>), String> {
     use rama::futures::StreamExt;
 
     let backend = acquired.backend();
@@ -2653,6 +2729,15 @@ async fn forward_streaming(
         if retryable {
             acquired.backend().set_healthy(false);
         }
+        let wider = smart_alias.and_then(|(model, access)| {
+            state.upstreams.wider_context_requirement(
+                model,
+                access,
+                &acquired,
+                status.as_u16(),
+                &bytes,
+            )
+        });
         drop(acquired);
         rec.emit(
             &state.usage,
@@ -2675,13 +2760,14 @@ async fn forward_streaming(
         for (name, value) in forwarded_headers {
             builder = builder.header(name, value);
         }
-        return Ok(builder.body(bytes.into()).unwrap_or_else(|err| {
+        let response = builder.body(bytes.into()).unwrap_or_else(|err| {
             error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "internal_error",
                 &format!("building response: {err}"),
             )
-        }));
+        });
+        return Ok((response, wider));
     }
 
     let usage_sink = state.usage.clone();
@@ -2793,7 +2879,7 @@ async fn forward_streaming(
             &format!("building response: {err}"),
         )
     });
-    Ok(with_backend_header(resp, &served_by))
+    Ok((with_backend_header(resp, &served_by), None))
 }
 
 /// Why a streamed turn ended early, carrying the upstream status where there
@@ -2830,8 +2916,13 @@ impl StreamFailure {
         Self {
             status: Some(status),
             message,
-            code: matches!(err, LoopError::ToolBudgetExhausted(_))
-                .then_some(runner::TOOL_BUDGET_EXHAUSTED_CODE),
+            code: match err {
+                LoopError::ToolBudgetExhausted(_) => Some(runner::TOOL_BUDGET_EXHAUSTED_CODE),
+                LoopError::Route(RouteError::ContextLengthExceeded { .. }) => {
+                    Some("context_length_exceeded")
+                }
+                _ => None,
+            },
         }
     }
 }
@@ -2970,6 +3061,7 @@ pub(crate) async fn buffered_with_tools(
     state: &Arc<RamaState>,
     user: &UserCtx,
     real_model: &str,
+    routing_model: &str,
     access: aiplane_core::server::upstreams::PoolAccess,
     headers: HeaderMap,
     client_ip: Option<String>,
@@ -3024,7 +3116,8 @@ pub(crate) async fn buffered_with_tools(
     );
 
     let round_state = state.clone();
-    let round_model = real_model.to_string();
+    let round_user = user.clone();
+    let round_model = routing_model.to_owned();
     // Which replica the *first* round landed on. Recorded by the dispatch
     // closure — the only thing that knows — and reported to the client as
     // `X-Gateway-Backend`. First round rather than last: it is the one the
@@ -3041,6 +3134,7 @@ pub(crate) async fn buffered_with_tools(
         move |body_value| {
             let state = round_state.clone();
             let model = round_model.clone();
+            let user = round_user.clone();
             let access = access.clone();
             let headers = headers.clone();
             let rec = rec.clone();
@@ -3049,6 +3143,7 @@ pub(crate) async fn buffered_with_tools(
                 forward_one_round(
                     &state,
                     &model,
+                    &user,
                     &access,
                     &headers,
                     &rec,
@@ -3102,6 +3197,7 @@ pub(crate) async fn stream_with_tools(
     state: Arc<RamaState>,
     user: UserCtx,
     model: String,
+    routing_model: String,
     access: aiplane_core::server::upstreams::PoolAccess,
     client_headers: HeaderMap,
     client_ip: Option<String>,
@@ -3199,7 +3295,9 @@ pub(crate) async fn stream_with_tools(
 
         let outcome = drive_streaming_tool_loop(
             state,
+            user,
             model,
+            routing_model,
             request_body,
             allowed_tools,
             auto_tools,
@@ -3329,7 +3427,9 @@ fn synth_client_tool_call_chunks(
 #[allow(clippy::too_many_arguments)]
 async fn drive_streaming_tool_loop(
     state: Arc<RamaState>,
+    user: UserCtx,
     model: String,
+    routing_model: String,
     request_body: Value,
     allowed_tools: Vec<String>,
     auto_tools: Vec<String>,
@@ -3349,7 +3449,9 @@ async fn drive_streaming_tool_loop(
     let browser = tool_ctx.browser_lease.clone();
     let out = drive_streaming_tool_loop_inner(
         state,
+        user,
         model,
+        routing_model,
         request_body,
         allowed_tools,
         auto_tools,
@@ -3374,7 +3476,9 @@ async fn drive_streaming_tool_loop(
 #[allow(clippy::too_many_arguments)]
 async fn drive_streaming_tool_loop_inner(
     state: Arc<RamaState>,
+    user: UserCtx,
     model: String,
+    routing_model: String,
     mut request_body: Value,
     allowed_tools: Vec<String>,
     auto_tools: Vec<String>,
@@ -3472,27 +3576,41 @@ async fn drive_streaming_tool_loop_inner(
         // The acquire waits out an outage exactly as the pre-flight resolve
         // does, so a replica coming back mid-turn resumes the turn instead of
         // ending it.
-        let (acquired, upstream, backend_name, started) = {
+        let mut context =
+            state
+                .upstreams
+                .chat_context_requirement(&routing_model, &access, &round_body);
+        let dispatch_model = if context.is_some() {
+            &routing_model
+        } else {
+            &model
+        };
+        let (acquired, upstream, backend_name, started, rec) = {
             let mut attempt = 0;
             loop {
-                let acquired = aiplane_core::server::upstreams::route_or_wait(
+                let acquired = aiplane_core::server::upstreams::route_or_wait_with_context(
                     &state.upstreams,
-                    &model,
+                    dispatch_model,
                     PoolKind::Chat,
                     &access,
                     state.upstream_wait(),
                     Some(&affinity),
                     rec.priority,
+                    context,
                 )
                 .await
                 // No replica came back within the budget: the backend is
                 // unavailable, not the request wrong — say so, so a client can
                 // retry.
-                .map_err(|e| StreamFailure::with_status(503, e.to_string()))?;
+                .map_err(|e| StreamFailure::from_loop_error(&LoopError::Route(e)))?;
+                let round_rec = chat_record_for_backend(&state, &user, &rec, &acquired)
+                    .await
+                    .map_err(|error| StreamFailure::from_loop_error(&error))?;
                 let backend_name = acquired.backend().name.clone();
                 let started = Instant::now();
                 let url = format!("{}/chat/completions", acquired.backend().base_url);
                 let mut outgoing_body = round_body.clone();
+                set_model_in_value(&mut outgoing_body, acquired.resolved_model());
                 state
                     .upstreams
                     .apply_priority(&acquired, &mut outgoing_body, rec.priority);
@@ -3516,8 +3634,44 @@ async fn drive_streaming_tool_loop_inner(
                 http = config::apply_extra_headers(http, &acquired.backend().extra_headers);
 
                 let failure = match http.send().await {
+                    Ok(u) if context.is_some() && matches!(u.status().as_u16(), 400 | 413) => {
+                        let status = u.status().as_u16();
+                        let bytes = capped_read::read_capped(u, capped_read::MODEL_ANSWER_BYTES)
+                            .await
+                            .unwrap_or_default();
+                        round_rec.emit(
+                            &state.usage,
+                            &backend_name,
+                            status,
+                            started,
+                            usage::TokenCounts::default(),
+                        );
+                        if let Some(wider) = state.upstreams.wider_context_requirement(
+                            &routing_model,
+                            &access,
+                            &acquired,
+                            status,
+                            &bytes,
+                        ) && attempt < DISPATCH_RETRIES
+                        {
+                            context = Some(wider);
+                            attempt += 1;
+                            continue;
+                        }
+                        let body = String::from_utf8_lossy(&bytes);
+                        maybe_learn_capability(
+                            &state,
+                            acquired.resolved_model(),
+                            status,
+                            &Bytes::from(bytes.clone()),
+                        );
+                        return Err(StreamFailure::with_status(
+                            status,
+                            format!("upstream {status}: {body}"),
+                        ));
+                    }
                     Ok(u) if !is_retryable_dispatch_status(u.status().as_u16()) => {
-                        break (acquired, u, backend_name, started);
+                        break (acquired, u, backend_name, started, round_rec);
                     }
                     Ok(u) => format!("upstream returned HTTP {}", u.status().as_u16()),
                     Err(e) => {
@@ -3527,7 +3681,7 @@ async fn drive_streaming_tool_loop_inner(
                         e.to_string()
                     }
                 };
-                rec.emit(
+                round_rec.emit(
                     &state.usage,
                     &backend_name,
                     StatusCode::BAD_GATEWAY.as_u16(),
@@ -4079,6 +4233,7 @@ pub(crate) fn route_error_response(err: RouteError) -> Response {
     let code = match err {
         RouteError::UnknownModel(_) => "model_not_found",
         RouteError::ModelNotAllowed(_) => "model_not_allowed",
+        RouteError::ContextLengthExceeded { .. } => "context_length_exceeded",
         RouteError::Acquire(_) => "upstream_unreachable",
     };
     let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
@@ -4096,7 +4251,12 @@ pub(crate) fn route_error_response(err: RouteError) -> Response {
     }
     // With `param: "model"` so clients treat it as a bad request rather than
     // something to retry.
-    request_error_response(status, code, Some("model"), &message)
+    let param = if matches!(err, RouteError::ContextLengthExceeded { .. }) {
+        "messages"
+    } else {
+        "model"
+    };
+    request_error_response(status, code, Some(param), &message)
 }
 
 /// OpenAI's request-error shape: `type: "invalid_request_error"`, the `code`,

@@ -26,6 +26,7 @@ use crate::server::upstreams::openrouter::PriceUnit;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct BackendRow {
+    pub quantization: Option<String>,
     pub priority: crate::server::priority::BackendPriority,
     pub name: String,
     /// The upstream's protocol family (migration 0093).
@@ -140,7 +141,7 @@ pub async fn load_snapshot(db: &Pool) -> Result<UpstreamConfigSnapshot, DbError>
 async fn load_all_backends(db: &Pool) -> Result<HashMap<String, BackendRow>, DbError> {
     let rows = sqlx::query(
         r#"SELECT name, provider, base_url, api_key_env, api_key_ct, api_key_nonce, weight, max_inflight,
-                  health_path, supports_edit, enabled, priority, extra_headers, created_at, updated_at
+                  health_path, supports_edit, enabled, priority, extra_headers, quantization, created_at, updated_at
              FROM backends ORDER BY name"#,
     )
     .fetch_all(db)
@@ -154,6 +155,7 @@ async fn load_all_backends(db: &Pool) -> Result<HashMap<String, BackendRow>, DbE
         backends.insert(
             name.clone(),
             BackendRow {
+                quantization: row.try_get("quantization")?,
                 priority: serde_json::from_str(&row.try_get::<String, _>("priority")?).map_err(
                     |source| DbError::Decode {
                         column: "priority",
@@ -504,6 +506,7 @@ pub async fn load_detected(
         out.insert(
             backend_name,
             Detected {
+                quantization: None,
                 priority_mapping: None,
                 profile: BackendProfile::parse(Some(&profile)),
                 context_windows: HashMap::new(),
@@ -606,8 +609,8 @@ pub async fn upsert_backend(db: &Pool, row: &BackendRow) -> Result<(), DbError> 
     sqlx::query(
         r#"INSERT INTO backends
                (name, provider, base_url, api_key_env, api_key_ct, api_key_nonce, weight, max_inflight,
-                health_path, supports_edit, enabled, priority, extra_headers, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                health_path, supports_edit, enabled, priority, extra_headers, quantization, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(name) DO UPDATE SET
                provider      = excluded.provider,
                base_url      = excluded.base_url,
@@ -621,6 +624,7 @@ pub async fn upsert_backend(db: &Pool, row: &BackendRow) -> Result<(), DbError> 
                enabled       = excluded.enabled,
                priority      = excluded.priority,
                extra_headers = excluded.extra_headers,
+               quantization  = excluded.quantization,
                updated_at    = excluded.updated_at"#,
     )
     .bind(&row.name)
@@ -646,6 +650,7 @@ pub async fn upsert_backend(db: &Pool, row: &BackendRow) -> Result<(), DbError> 
             source: source.into(),
         })?,
     )
+    .bind(&row.quantization)
     .bind(&now)
     .bind(&now)
     .execute(db)
@@ -1545,6 +1550,7 @@ mod tests {
     /// A backend with nothing else set, for the detection tests.
     fn bare_backend(name: &str) -> BackendRow {
         BackendRow {
+            quantization: None,
             provider: Default::default(),
             priority: Default::default(),
             name: name.into(),
@@ -1580,6 +1586,7 @@ mod tests {
         let pool = test_pool().await;
         upsert_backend(&pool, &bare_backend("sg")).await.unwrap();
         let detected = Detected {
+            quantization: None,
             profile: BackendProfile::SgLang,
             thinking_budget: Some(ThinkingBudget::CustomParams),
             ..Detected::default()
@@ -1602,6 +1609,7 @@ mod tests {
         upsert_backend(&pool, &bare_backend("llama")).await.unwrap();
 
         let detected = Detected {
+            quantization: None,
             priority_mapping: None,
             profile: BackendProfile::LlamaCpp,
             context_windows: HashMap::from([
@@ -1625,6 +1633,7 @@ mod tests {
         assert!(back.detected_at.is_some(), "the write must stamp a time");
         assert_eq!(
             Detected {
+                quantization: None,
                 priority_mapping: None,
                 detected_at: None,
                 ..back.clone()
@@ -1650,6 +1659,7 @@ mod tests {
             "moved",
             "http://host:11434/v1",
             &Detected {
+                quantization: None,
                 profile: BackendProfile::Ollama,
                 ..Detected::default()
             },
@@ -1688,6 +1698,7 @@ mod tests {
             "b",
             "http://host:11434/v1",
             &Detected {
+                quantization: None,
                 priority_mapping: None,
                 profile: BackendProfile::LlamaCpp,
                 context_windows: HashMap::from([("old".to_string(), 131_072)]),
@@ -1702,6 +1713,7 @@ mod tests {
         .unwrap();
 
         let now = Detected {
+            quantization: None,
             priority_mapping: None,
             profile: BackendProfile::Ollama,
             context_windows: HashMap::new(),
@@ -1719,6 +1731,7 @@ mod tests {
         let back = loaded.get("b").expect("row was written");
         assert_eq!(
             Detected {
+                quantization: None,
                 priority_mapping: None,
                 detected_at: None,
                 ..back.clone()
@@ -1731,6 +1744,7 @@ mod tests {
     async fn backend_round_trip() {
         let pool = test_pool().await;
         let backend = BackendRow {
+            quantization: None,
             provider: Default::default(),
             priority: Default::default(),
             name: "gpu-01".into(),
@@ -1907,6 +1921,7 @@ mod tests {
     async fn renaming_a_backend_moves_every_row_that_names_it() {
         let pool = test_pool().await;
         let backend = BackendRow {
+            quantization: None,
             provider: Default::default(),
             priority: Default::default(),
             name: "voxtral".into(),
@@ -1998,6 +2013,7 @@ mod tests {
             upsert_backend(
                 &pool,
                 &BackendRow {
+                    quantization: None,
                     provider: Default::default(),
                     priority: Default::default(),
                     name: name.into(),
@@ -2071,6 +2087,7 @@ mod tests {
             upsert_backend(
                 &pool,
                 &BackendRow {
+                    quantization: None,
                     provider: Default::default(),
                     priority: Default::default(),
                     name: name.into(),
@@ -2114,6 +2131,7 @@ mod tests {
     async fn backend_delete_cascades() {
         let pool = test_pool().await;
         let backend = BackendRow {
+            quantization: None,
             provider: Default::default(),
             priority: Default::default(),
             name: "tmp".into(),
@@ -2154,6 +2172,7 @@ mod tests {
         let pool = test_pool().await;
 
         let backend = BackendRow {
+            quantization: None,
             provider: Default::default(),
             priority: Default::default(),
             name: "b1".into(),
@@ -2221,6 +2240,7 @@ mod tests {
 
         let pool = test_pool().await;
         let mut backend = BackendRow {
+            quantization: None,
             provider: Default::default(),
             priority: Default::default(),
             name: "multi".into(),
@@ -2328,6 +2348,7 @@ mod tests {
         upsert_backend(
             &pool,
             &BackendRow {
+                quantization: None,
                 provider: Default::default(),
                 priority: Default::default(),
                 name: "tts".into(),
@@ -2454,6 +2475,7 @@ mod tests {
         upsert_backend(
             &pool,
             &BackendRow {
+                quantization: None,
                 provider: Default::default(),
                 priority: Default::default(),
                 name: "b".into(),

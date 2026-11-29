@@ -73,6 +73,7 @@ async fn file_pool(path: &Path) -> SqlitePool {
 
 fn backend(name: &str) -> BackendRow {
     BackendRow {
+        quantization: None,
         provider: ProviderKind::OpenRouter,
         priority: Default::default(),
         name: name.into(),
@@ -101,9 +102,14 @@ async fn a_saved_policy_survives_the_rebuild_and_keeps_its_ceiling() {
         .run(&before)
         .await
         .expect("the pre-0095 schema applies");
-    upstreams_config::upsert_backend(&before, &backend("or"))
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO backends (name, provider, base_url, created_at, updated_at)
+         VALUES ('or', 'openrouter', 'https://openrouter.ai/api/v1',
+                 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .execute(&before)
+    .await
+    .unwrap();
     sqlx::query(
         "INSERT INTO openrouter_model_policies
            (backend_id, model_id, max_prompt_price, max_completion_price, strategy,

@@ -64,4 +64,4 @@ pub use registry::{
     AcquireError, Acquired, AliasStatus, Backend, CatalogModel, Pool, PoolAccess, RouteError,
     UpstreamRegistry,
 };
-pub use wait::route_or_wait;
+pub use wait::{route_or_wait, route_or_wait_with_context};

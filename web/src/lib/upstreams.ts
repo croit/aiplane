@@ -1,6 +1,12 @@
 import type { BackendPriority, PriorityMapping } from './priority.js';
 import type { PriceUnit } from './openrouter-price.js';
+export interface BackendModelDetails {
+	context_window: number | null;
+	quantization: string | null;
+}
+
 export interface LiveBackend {
+	model_details?: Record<string, BackendModelDetails>;
 	detected_priority: PriorityMapping | null;
 	healthy: boolean;
 	enabled: boolean;
@@ -53,6 +59,7 @@ export interface BackendAlias {
 export type ProviderKind = 'openai_compatible' | 'openrouter';
 
 export interface Backend {
+	quantization?: string | null;
 	priority: BackendPriority;
 	/** `openrouter` reads the account catalog and injects the price policy. */
 	provider: ProviderKind;
@@ -313,6 +320,7 @@ export function applyStatusEvent(topology: Topology, status: BackendStatusEvent)
 		inflight: status.inflight,
 		max_inflight: status.max_inflight,
 		models: status.models,
+		model_details: status.model_details,
 		pool: status.pool,
 		profile: previous?.profile ?? 'generic',
 		detected_version: previous?.detected_version ?? null,

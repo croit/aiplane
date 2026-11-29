@@ -317,6 +317,7 @@
 
 				{#each band.rows as row (row.key)}
 					{@const models = naturalSort(row.live?.models ?? [])}
+					{@const soleDetails = models.length === 1 ? row.live?.model_details?.[models[0]] : null}
 					{@const shown = models.slice(0, 12)}
 					{@const more = models.length - shown.length}
 					{@const activity = activityCounts(usage[row.backend.name] ?? [])}
@@ -331,6 +332,13 @@
 										<span class="profile-tag">openrouter</span>
 									{:else if row.live?.detected_version}
 										<span class="profile-tag">{row.live.profile} · {row.live.detected_version}</span>
+									{/if}
+									{#if soleDetails?.context_window || soleDetails?.quantization || row.backend.quantization}
+										<span class="profile-tag">
+											{#if soleDetails?.context_window}{t('backends-model-context', { tokens: n(soleDetails.context_window) })}{/if}
+											{#if soleDetails?.context_window && (soleDetails.quantization || row.backend.quantization)} · {/if}
+											{soleDetails?.quantization ?? row.backend.quantization ?? ''}
+										</span>
 									{/if}
 								</span>
 							</button>
@@ -385,7 +393,14 @@
 								<span class="detail-label">{t('board-detail-models')}</span>
 								<div class="chips">
 									{#each shown as model (model)}
+										{@const details = row.live?.model_details?.[model]}
+										<span class="flex flex-wrap items-center gap-2">
 										<a class="chip chip-link" href={`/admin/models?tab=catalog&q=${encodeURIComponent(model)}`} title={t('board-model-open-catalog')}>{model}</a>
+											<span class="text-xs text-base-content/60">
+												{details?.context_window ? t('backends-model-context', { tokens: n(details.context_window) }) : t('backends-model-context-unreported')}
+												{#if details?.quantization ?? row.backend.quantization} · {details?.quantization ?? row.backend.quantization}{/if}
+											</span>
+										</span>
 									{/each}
 									{#if more > 0}<span class="chip chip-dim">{t('board-models-more', { count: more })}</span>{/if}
 									{#if models.length === 0}<span class="detail-dim">{t('board-models-none')}</span>{/if}

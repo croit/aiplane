@@ -1138,6 +1138,7 @@ mod tests {
         upstreams_config::upsert_backend(
             &pool,
             &upstreams_config::BackendRow {
+                quantization: None,
                 provider: ProviderKind::OpenRouter,
                 priority: Default::default(),
                 name: "or".into(),
