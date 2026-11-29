@@ -1,6 +1,6 @@
 ---
 name: release-software
-description: Cut an official, tagged release of croit AIplane using the date-based YYMM.RELEASE.BUILD version scheme. Use when the user wants to "make a release", "release the software", "tag a version", "cut 2609.x", or ship an official version. Drives version derivation → verify the target commit is pushed and CI-green → annotated git tag → push the tag (triggers the tag pipeline that publishes images, chart, GitHub Release, and moves :production). A release is a tag and nothing else — no version commit.
+description: Cut an official, tagged release of croit AIplane using the date-based YYMM.RELEASE.BUILD version scheme. Verifies CI and published artifacts, then drafts user-facing GitHub release notes from the diff between release tags for approval. Use when asked to release, tag a version, or rewrite AIplane release notes. A request to rewrite notes starts at the release notes step without cutting a tag.
 ---
 
 # Release croit AIplane
@@ -118,19 +118,64 @@ Also confirm `:v<version>` and `:production` exist for all four images
 
 ## 6. Report
 
-Version, commit, pipeline URL, GitHub Release URL — and, explicitly, that
-`:production` moved, so auto-updating installations pick it up tonight. A release
-is not a quiet event.
+Report the version, commit, pipeline URL and GitHub Release URL. State that
+`:production` moved and auto-updating installations pick it up at their next
+scheduled restart. Include the release notes draft in the same response.
 
-Then **offer** (don't post unasked) a short user-facing summary of what changed:
+## 7. Default release notes for GitHub
+
+After verifying publication, proactively draft the complete GitHub Release
+body and present it for approval. For an already published release, start here.
+Identify the immediately preceding release tag in version order. Set `TAG`
+and `PREV` to the two tags, then inspect the full change inventory and narrow
+the detailed diff by path:
 
 ```bash
-git log --oneline --merges    v<prev>..v<new>   # merge subjects = feature summaries
-git log --oneline --no-merges v<prev>..v<new>
+git diff --stat "$PREV" "$TAG"
+git diff --name-status "$PREV" "$TAG"
+git diff "$PREV" "$TAG" -- "$PATH_TO_CHECK"
+git log --oneline "$PREV..$TAG"
 ```
 
-Rewrite for a normal user: drop issue numbers, file names, dependabot bumps and
-pure chore/CI/test commits unless users would notice them. English, bullets only.
+Use the net diff and shipped implementation as the source of truth. Use the
+log to find candidates. Check changes against the new tag's implementation,
+tests, UI labels and docs, especially when docs also describe planned work.
+Collapse iterative changes into the final behavior. Use final names and omit
+reverted features, speculative work, issue numbers, and routine dependency,
+test and CI changes. Include intentional removals or compatibility changes
+when they affect users or upgrades.
+
+Write in English by default. Lead with the most useful shipped improvements.
+Use a version heading and emoji-labelled sections with real Markdown bullets.
+Each bullet should explain what users can do or what changed for them, with
+exact **UI labels** in bold. State material prerequisites or limits in the same
+bullet. Use the sections that fit, ordered by user impact. Put upgrade actions
+in a clearly labelled section and keep artifact and deployment details brief.
+
+```markdown
+## 🚀 croit AIplane <VERSION> — now available
+
+💬 **Chat & everyday work**
+
+- Use **Share** to give specific people or groups read access to a conversation.
+
+⬆️ **Before upgrading**
+
+- <Required upgrade action and link to the versioned documentation.>
+```
+
+Use `now available` once the artifacts are published. Describe the upgrade
+schedule for auto-updating installations. Keep the
+versioned artifacts, rollout behavior and any useful documentation links from
+the generated entry. Link to the two-tag comparison for readers who want the
+complete diff. On a first release, describe the shipped capabilities from its
+tagged tree and omit the comparison link.
+
+Present the exact text and ask for approval before replacing the automatically
+generated GitHub Release body. Once approved, update only that release's
+notes with `gh release edit "$TAG" --notes-file <approved-file>` and verify the
+published body with `gh release view`. Discord publication requires its own
+explicit request.
 
 ## Recovery — failed tag pipeline
 
