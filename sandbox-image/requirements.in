@@ -48,7 +48,7 @@ typ2pptx
 # 7.1.1 carries the 2026-11 memory/size limits (inline images, ASCIIHexDecode,
 # page labels, cross-reference streams) on top of the 6.21.4 floor that fixed
 # GHSA-5849-834g-hvw5, GHSA-cggf-277g-3q54 and GHSA-mfr5-77xh-9j7h.
-pypdf>=7.1.1
+pypdf>=7.2.0
 pdfplumber
 pymupdf
 reportlab
