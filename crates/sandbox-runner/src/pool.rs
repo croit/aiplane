@@ -1185,6 +1185,7 @@ mod tests {
             },
             turn_id: "persisted-turn".into(),
             purpose: shared::sandbox::WorkspacePurpose::Workspace,
+            environment: false,
         });
         assert!(pool.run(&request).await.is_err());
     }
@@ -1229,6 +1230,7 @@ mod tests {
             },
             turn_id: turn.into(),
             purpose,
+            environment: false,
         });
         request
     }

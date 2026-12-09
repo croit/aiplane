@@ -61,6 +61,7 @@ async fn healthz(State(state): State<Arc<RunnerState>>) -> Json<RunnerHealth> {
         status: "ok".into(),
         egress: Some(state.pool.config().egress_available()),
         workspace: Some(state.pool.workspace_available()),
+        environment: Some(false),
     })
 }
 

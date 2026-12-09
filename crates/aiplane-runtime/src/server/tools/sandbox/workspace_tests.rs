@@ -95,6 +95,7 @@ async fn workspace_scope_uses_the_verified_owner_agent_turn_and_requested_purpos
                 },
                 turn_id: context.assistant_turn_id.clone().unwrap(),
                 purpose,
+                environment: false,
             })
         );
     }

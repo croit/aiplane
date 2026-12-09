@@ -44,6 +44,11 @@ pub struct AgentWorkspaceScope {
     pub workspace: OwnedAgentWorkspace,
     pub turn_id: String,
     pub purpose: WorkspacePurpose,
+    /// Run in the agent's persistent environment instead of a runner
+    /// container. Set by the gateway from `agent_environments`, never by
+    /// tool arguments.
+    #[serde(default)]
+    pub environment: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +84,49 @@ pub struct WorkspaceListResponse {
 pub struct WorkspaceRequest {
     pub workspace: OwnedAgentWorkspace,
     pub operation: WorkspaceOperation,
+    /// Operate on the `/workspace` of the agent's persistent environment.
+    #[serde(default)]
+    pub environment: bool,
+}
+
+/// `POST /environment` on the runner: lifecycle of one personal agent's
+/// persistent environment (docs/agents-environment.md).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvironmentRequest {
+    pub workspace: OwnedAgentWorkspace,
+    pub operation: EnvironmentOperation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnvironmentOperation {
+    /// Create the environment if absent; idempotent.
+    Ensure,
+    Status,
+    /// Checkpoint the environment now.
+    Suspend,
+    /// Delete the environment and everything in it.
+    Delete,
+}
+
+/// The environment's state as the runtime reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnvironmentState {
+    Provisioning,
+    Running,
+    Suspended,
+    Failed,
+    Absent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvironmentStatus {
+    pub state: EnvironmentState,
+    /// The runtime's own failure description when `state` is `failed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -201,6 +249,9 @@ pub struct RunnerHealth {
     pub egress: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<bool>,
+    /// Whether this runner can host persistent agent environments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<bool>,
 }
 
 /// A code-execution request. `timeout_secs` and `network` are requests,
@@ -316,11 +367,46 @@ mod tests {
             "keep_alive": true,
             "workspace": {
                 "workspace": {"owner_user_id": "person/opaque", "agent_id": "00000000-0000-4000-8000-000000000001"},
-                "turn_id": "persisted-assistant-turn", "purpose": "workspace"
+                "turn_id": "persisted-assistant-turn", "purpose": "workspace",
+                "environment": true
             }
         });
         let request: RunRequest = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(serde_json::to_value(request).unwrap(), value);
+    }
+
+    #[test]
+    fn environment_request_uses_snake_case_operations_and_rejects_extra_fields() {
+        let value = serde_json::json!({
+            "workspace": {"owner_user_id": "person", "agent_id": "agent"},
+            "operation": "ensure"
+        });
+        let request: EnvironmentRequest = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(request.operation, EnvironmentOperation::Ensure);
+        assert_eq!(serde_json::to_value(&request).unwrap(), value);
+        let mut extra = value;
+        extra["egress"] = serde_json::json!("none");
+        assert!(serde_json::from_value::<EnvironmentRequest>(extra).is_err());
+    }
+
+    #[test]
+    fn workspace_request_defaults_to_the_runner_workspace() {
+        let request: WorkspaceRequest = serde_json::from_value(serde_json::json!({
+            "workspace": {"owner_user_id": "person", "agent_id": "agent"},
+            "operation": {"kind": "retire"}
+        }))
+        .unwrap();
+        assert!(!request.environment);
+    }
+
+    #[test]
+    fn failed_environment_status_carries_the_runtime_error() {
+        let status: EnvironmentStatus = serde_json::from_value(serde_json::json!({
+            "state": "failed", "error": "template rejected"
+        }))
+        .unwrap();
+        assert_eq!(status.state, EnvironmentState::Failed);
+        assert_eq!(status.error.as_deref(), Some("template rejected"));
     }
 
     #[test]

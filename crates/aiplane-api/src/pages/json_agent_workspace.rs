@@ -257,6 +257,7 @@ async fn operate(
                         agent_id: id.into(),
                     },
                     operation,
+                    environment: false,
                 })
                 .await
         }

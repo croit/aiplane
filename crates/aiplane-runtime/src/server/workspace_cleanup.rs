@@ -42,6 +42,7 @@ async fn drain_once(
                 agent_id: claim.agent_id.clone(),
             },
             operation: WorkspaceOperation::Retire,
+            environment: false,
         };
         let outcome = match client {
             None => Err(CleanupErrorCode::Unavailable),

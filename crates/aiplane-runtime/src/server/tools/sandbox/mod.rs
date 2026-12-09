@@ -76,6 +76,7 @@ pub(crate) async fn personal_workspace_scope(
         },
         turn_id: binding.assistant_turn_id.clone(),
         purpose,
+        environment: false,
     }))
 }
 
@@ -1445,6 +1446,7 @@ mod tests {
                 },
                 turn_id: "persisted-turn".into(),
                 purpose: shared::sandbox::WorkspacePurpose::Workspace,
+                environment: false,
             });
             let result = client(server.uri()).run_job(request).await;
             assert_eq!(result.is_ok(), allowed);

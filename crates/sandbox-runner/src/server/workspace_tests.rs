@@ -63,6 +63,7 @@ impl Fixture {
                         serde_json::to_vec(&WorkspaceRequest {
                             workspace,
                             operation,
+                            environment: false,
                         })
                         .unwrap(),
                     ))
@@ -324,6 +325,7 @@ async fn workspace_routes_allow_busy_reads_but_require_idle_mutations() {
         workspace: fixture.identity.clone(),
         turn_id: "workspace-turn".into(),
         purpose: WorkspacePurpose::Workspace,
+        environment: false,
     });
     let container = fixture
         .state
