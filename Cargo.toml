@@ -148,10 +148,24 @@ url = "2"
 jsonwebtoken = { version = "12", default-features = false, features = ["use_pem", "aws_lc_rs"] }
 
 # HTTP framework + proxying. `http-full` covers server, client, codec, and
-# the SSE response primitives; rustls/tls deliberately omitted so the build
-# doesn't pull aws-lc-sys (cmake-only). TLS is fronted by the reverse
-# proxy in deployments; outbound HTTPS uses reqwest's rustls (see above).
-rama = { git = "https://github.com/plabayo/rama", rev = "5ba0ada6b89defec9eb8cbdc645b4080c950651e", default-features = false, features = ["http-full", "tower"] }
+# the SSE response primitives. TLS at the gateway's own edge is fronted by the
+# reverse proxy in deployments, and its outbound HTTPS uses reqwest's rustls
+# (see above). `grpc` and `rustls` are the sandbox runner's: its ate client
+# speaks gRPC over TLS against a private CA bundle (docs/sandbox.md, "Agent
+# environments"). rama's `ring` and `aws-lc` features stay off: the runner
+# builds its rustls configuration itself, with the provider below. The gateway
+# itself still opens no rama TLS connection.
+rama = { git = "https://github.com/plabayo/rama", rev = "5ba0ada6b89defec9eb8cbdc645b4080c950651e", default-features = false, features = ["http-full", "tower", "grpc", "rustls"] }
+
+# The sandbox runner's TLS provider, through its direct `rustls` dependency:
+# aws-lc-rs, the rustls provider that offers the post-quantum hybrid key
+# exchange X25519MLKEM768, which deployment policy requires of every new TLS
+# client. `prefer-post-quantum` puts that group first. `ring` is not used.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
+
+# Throwaway certificates for the sandbox runner's tests, for its in-process
+# stand-in for ate-api over TLS, signed with the same aws-lc-rs provider.
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 
 markdown = "1"
 regex = "1"

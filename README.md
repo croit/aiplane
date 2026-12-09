@@ -257,6 +257,29 @@ keeps its existing behavior. Back up the runner volume, including retirement
 tombstones, together with the gateway database. Browser login profiles remain
 separate planned work. See [persistent workspace deployment and recovery](docs/sandbox.md#personal-agent-workspaces).
 
+The runner can also host persistent agent environments on
+[Agent Substrate](https://ate.dev) ([agent environments](docs/sandbox.md#agent-environments)).
+They are off unless the runner is started with all nine of these variables, and
+they need `SANDBOX_WORK_ROOT` for the owner record of each environment. With
+only some of the variables the runner refuses to start and names the missing
+ones.
+
+| Variable | Meaning |
+|---|---|
+| `ATE_API_URL` | Base URL of ate's control API (gRPC), over `https://`. |
+| `ATE_CA_FILE` | PEM trust bundle that the serving certificates of ate-api and of the ate router are verified against: a `clusterTrustBundle` projected into the pod, for example at `/run/substrate-servicedns/trust-bundle.pem`. |
+| `ATE_CLIENT_CREDENTIAL_FILE` | One PEM file with the pod's private key and certificate chain, with which the runner authenticates to ate: a `podCertificate` projected into the pod, for example at `/run/substrate-podidentity/credential-bundle.pem`. Read again whenever the file changes, so the kubelet may rotate it. |
+| `ATE_ROUTER_URL` | Base URL through which the runner reaches an environment's agent program. |
+| `ATE_ATESPACE` | The atespace the runner creates its actor template and actors in. |
+| `ATE_ENVIRONMENT_IMAGE` | The image an environment runs, pinned by digest: `name@sha256:<64 lowercase hex digits>`. |
+| `ATE_WORKER_SELECTOR` | One label, `key=value`, selecting the ate worker pool. |
+| `ATE_ENVIRONMENT_CPU_MILLICORES` | CPU of one environment, in millicores. |
+| `ATE_ENVIRONMENT_MEMORY_BYTES` | Memory of one environment, in bytes. |
+
+The runner authenticates to ate with that pod certificate over mutual TLS.
+Its identity is the certificate's SPIFFE id, which the operator must admit as
+an ate-api owner and as an atenet-router ingress identity.
+
 To build from source, install [mise](https://mise.jdx.dev/) and run:
 
 ```bash

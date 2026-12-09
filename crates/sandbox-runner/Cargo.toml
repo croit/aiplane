@@ -31,8 +31,27 @@ libc = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "time"] }
 
 # Same HTTP framework as the gateway, so the two services share one
-# stack. We only need the server side here.
+# stack. The server side, plus the gRPC and TLS client for ate.
 rama = { workspace = true }
+
+# The runner builds its TLS configuration itself and hands it to rama's
+# connector: aws-lc-rs for the post-quantum hybrid key exchange, with the
+# ate CA bundle as the only roots.
+rustls = { workspace = true }
+
+[build-dependencies]
+# Generates the ate control-API client from `proto/ateapi.proto` with rama's
+# own codegen, which runs a vendored `protoc`.
+rama = { workspace = true }
+
+[dev-dependencies]
+# In-process stand-in for the ate router, so the forwarding routes are
+# tested offline.
+wiremock = { workspace = true }
+
+# The throwaway certificate authority and server certificate of the
+# in-process stand-in for ate-api.
+rcgen = { workspace = true }
 
 [lints]
 workspace = true

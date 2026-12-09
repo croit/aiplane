@@ -36,6 +36,7 @@ impl Fixture {
             root,
             state: Arc::new(RunnerState {
                 pool: Pool::new(Arc::new(FakeBackend::new()), Arc::new(config)),
+                environments: Environments::unavailable(),
             }),
             identity: OwnedAgentWorkspace {
                 owner_user_id: "person".into(),
@@ -84,7 +85,7 @@ impl Drop for Fixture {
     }
 }
 
-async fn bytes(response: Response) -> Vec<u8> {
+pub(super) async fn bytes(response: Response) -> Vec<u8> {
     let mut stream = response.into_body().into_data_stream();
     let mut bytes = Vec::new();
     while let Some(chunk) = stream.next().await {
