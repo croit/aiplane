@@ -1,7 +1,11 @@
 # Agent environments
 
-Status: backend slice 1 implemented (gateway, migration, runner client and
-JSON API; runner ate backend and the environment UI toggle pending).
+Status: the slice 1 gateway, migration, runner client and JSON API are
+implemented, and so is the Environment tab in the personal agent editor
+(toggle, live status, suspend, delete). The runner ate backend is still
+pending, as are services and publishing (slice 2) and the environment's tool
+MCP servers (slice 3); until the runner backend ships, no deployment hosts
+environments and the tab shows the option as unavailable.
 
 A personal agent can optionally own a **persistent environment**: one long-lived,
 isolated machine that keeps its whole filesystem and its running processes

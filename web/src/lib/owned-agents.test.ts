@@ -164,4 +164,13 @@ test('an admin changing another user\'s personal agent gets only its settings ta
     const { agentDetailTabs } = await import('./owned-agents.ts');
     assert.deepEqual(agentDetailTabs(false), ['task', 'tools']);
     assert.deepEqual(agentDetailTabs(true), ['task', 'tools', 'memory', 'activity', 'communication', 'workspace', 'automation']);
+    // An admin never sees the owner-only environment tab, visible or not.
+    assert.deepEqual(agentDetailTabs(false, true), ['task', 'tools']);
+});
+
+test('the environment tab sits between Files and Automation and only when permitted', async () => {
+    const { AGENT_DETAIL_TABS, agentDetailTabs } = await import('./owned-agents.ts');
+    assert.deepEqual(agentDetailTabs(true), ['task', 'tools', 'memory', 'activity', 'communication', 'workspace', 'automation']);
+    assert.deepEqual(agentDetailTabs(true, true), ['task', 'tools', 'memory', 'activity', 'communication', 'workspace', 'environment', 'automation']);
+    assert.equal(AGENT_DETAIL_TABS.environment, 'agents-tab-environment');
 });

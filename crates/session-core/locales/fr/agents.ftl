@@ -44,6 +44,26 @@ agent-environment-error-not-found = Cet agent n’a pas d’environnement à sup
 agent-environment-error-conflict = Cet agent n’a pas d’environnement à suspendre. Active d’abord l’environnement.
 agent-environment-error-failed = L’opération sur l’environnement a échoué. Vérifie l’exécuteur sandbox et réessaie.
 
+# L’onglet Environnement de l’éditeur d’agents personnels (docs/agents-environment.md).
+agents-environment-heading = Environnement
+agents-environment-toggle = Environnement persistant
+agents-environment-help = L’agent obtient une machine persistante qui lui est propre : fichiers, logiciels installés et processus en cours survivent d’un tour à l’autre. Sans environnement, l’agent s’exécute dans un nouveau sandbox à chaque tour.
+agents-environment-status = Statut
+agents-environment-state-provisioning = En cours de préparation
+agents-environment-state-running = En exécution
+agents-environment-state-suspended = Suspendu
+agents-environment-state-failed = Échoué
+agents-environment-state-deleting = En cours de suppression
+agents-environment-state-absent = Absent
+agents-environment-status-unknown = Inconnu
+agents-environment-suspend = Suspendre maintenant
+agents-environment-delete = Supprimer l’environnement…
+agents-environment-delete-title = Supprimer l’environnement ?
+agents-environment-delete-warning = L’environnement disparaît définitivement : tous les fichiers, programmes installés et processus en cours sont perdus. Cette action est irréversible.
+agents-environment-delete-confirm = Supprimer l’environnement
+agents-environment-reload = Recharger l’environnement
+agents-environment-error-load = L’état de l’environnement n’a pas pu être chargé. Rechargez-le et réessayez.
+
 agent-workspace-heading = Espace de travail
 agent-workspace-intro = Les fichiers de cet espace de travail sont conservés entre les exécutions de l’agent. Téléchargez-les pour les consulter.
 agent-workspace-reload = Recharger l’espace de travail

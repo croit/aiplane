@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import AgentMemoryPanel from './AgentMemoryPanel.svelte';
 	import AgentActivityPanel from './AgentActivityPanel.svelte';
 	import AgentAccessPanel from './AgentAccessPanel.svelte';
 	import OwnedAgentCommunicationPanel from './OwnedAgentCommunicationPanel.svelte';
+	import AgentEnvironmentPanel from './AgentEnvironmentPanel.svelte';
 	import AgentProfilePanel from './AgentProfilePanel.svelte';
 	import type { OwnedAgent } from '#lib/agent-state.js';
 	import { AGENT_DETAIL_TABS, agentDetailTabs, type AgentDetailTab, type AgentProfile } from '#lib/owned-agents.js';
@@ -24,12 +24,21 @@
 		onprofile: (profile: AgentProfile) => void;
 	} = $props();
 	let selected = $state<AgentDetailTab>('task');
-	const tabs = $derived(agentDetailTabs(owner).map((id) => ({ id, label: AGENT_DETAIL_TABS[id] })));
+	/** Until the user picks one, opening follows `initiallyOpenTab` even when
+	 * that tab appears only later (Environment); a requested tab that stays
+	 * hidden — or a picked one whose permission is revoked — falls back to Task. */
+	let picked = false;
+	let environmentVisible = $state(false);
+	const tabs = $derived(agentDetailTabs(owner, environmentVisible).map((id) => ({ id, label: AGENT_DETAIL_TABS[id] })));
 	const panelId = (tab: AgentDetailTab) => `agent-${agent.id}-panel-${tab}`;
 	const tabId = (tab: AgentDetailTab) => `agent-${agent.id}-tab-${tab}`;
-	onMount(() => selectTab(agentDetailTabs(owner).includes(initiallyOpenTab) ? initiallyOpenTab : 'task'));
+	$effect(() => {
+		const wanted = picked ? selected : initiallyOpenTab;
+		selected = tabs.some((tab) => tab.id === wanted) ? wanted : 'task';
+	});
 
 	function selectTab(tab: AgentDetailTab) {
+		picked = true;
 		selected = tab;
 	}
 
@@ -93,6 +102,9 @@
 				</div>
 			</div>
 		</div>
+	</div>
+	<div id={panelId('environment')} role="tabpanel" aria-labelledby={tabId('environment')} tabindex="0" hidden={selected !== 'environment'}>
+		<AgentEnvironmentPanel {agent} tabbed active={selected === 'environment'} onvisible={(visible) => (environmentVisible = visible)} />
 	</div>
 	<div id={panelId('automation')} role="tabpanel" aria-labelledby={tabId('automation')} tabindex="0" hidden={selected !== 'automation'}>
 		<div class="grid min-w-0 gap-3 md:grid-cols-2">
