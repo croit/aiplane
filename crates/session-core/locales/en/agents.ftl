@@ -43,6 +43,11 @@ agent-workspace-error-not-found = That workspace entry was not found. Reload the
 agent-workspace-error-too-large = The file or directory exceeds the workspace limit. Use a smaller file or directory.
 agent-workspace-error-invalid = The workspace request is invalid. Check the path and try again.
 agent-workspace-error-failed = The workspace operation failed. Reload and try again.
+agent-environment-error-unavailable = The sandbox runner does not host agent environments. Ask your administrator to configure it, or leave the environment off.
+agent-environment-error-forbidden = You may not use agent environments. Ask your administrator for the Agent environment permission.
+agent-environment-error-not-found = This agent has no environment to remove.
+agent-environment-error-conflict = This agent has no environment to suspend. Turn the environment on first.
+agent-environment-error-failed = The environment operation failed. Check the sandbox runner and try again.
 
 agent-workspace-heading = Workspace
 agent-workspace-intro = Files in this workspace persist across agent runs. Download files to inspect them.

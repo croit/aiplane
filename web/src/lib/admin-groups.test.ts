@@ -21,6 +21,7 @@ function group(name: string, tools: string[], skills: string[] = [], oidc: strin
 		is_default: false,
 		can_manage_agents: false,
 		can_manage_personal_agents: false,
+		can_use_agent_environment: false,
 		oidc_values: oidc,
 		tools,
 		skills

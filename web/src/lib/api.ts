@@ -78,6 +78,8 @@ export interface Me {
 	/** May build agents; the Agents section is shown only when true. */
 	can_manage_agents?: boolean;
 	can_manage_personal_agents: boolean;
+	/** May use the persistent agent environment; the toggle is shown only when true. */
+	can_use_agent_environment: boolean;
 }
 
 /** A canvas document belonging to a conversation. */

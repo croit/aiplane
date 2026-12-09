@@ -22,6 +22,7 @@ mod agent_background_chat;
 mod agent_communication;
 mod agent_connections;
 mod agent_cross_organization;
+mod agent_environment;
 mod agent_evaluation;
 mod agent_oauth;
 mod agent_test_chat;

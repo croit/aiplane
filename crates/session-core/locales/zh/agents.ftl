@@ -38,6 +38,11 @@ agent-workspace-error-not-found = 未找到该条目。请刷新目录。
 agent-workspace-error-too-large = 文件或目录超过工作区限制。请使用更小的文件或目录。
 agent-workspace-error-invalid = 请求无效。请检查路径后重试。
 agent-workspace-error-failed = 操作失败。请刷新后重试。
+agent-environment-error-unavailable = 沙箱运行器不提供代理环境。请让管理员配置它，或保持环境关闭。
+agent-environment-error-forbidden = 你不能使用代理环境。请向管理员申请“代理环境”权限。
+agent-environment-error-not-found = 该代理没有可移除的环境。
+agent-environment-error-conflict = 该代理没有可暂停的环境。请先启用环境。
+agent-environment-error-failed = 环境操作失败。请检查沙箱运行器后重试。
 
 agent-workspace-heading = 工作区
 agent-workspace-intro = 此工作区中的文件会在智能体的多次运行之间保留。您可以下载文件进行查看。

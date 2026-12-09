@@ -69,6 +69,18 @@ pub(crate) async fn personal_workspace_scope(
         .map_err(|error| ToolError::Failed(error.to_string()))?
         .filter(|turn| turn.status == chat::TurnStatus::InProgress)
         .ok_or_else(unavailable)?;
+    let environment = match ctx.principal.user_roles() {
+        Some(owner_roles) => {
+            self::environment::environment_active(
+                &execution.state,
+                owner_roles,
+                &binding.identity.agent_id,
+                purpose,
+            )
+            .await
+        }
+        None => false,
+    };
     Ok(Some(shared::sandbox::AgentWorkspaceScope {
         workspace: shared::sandbox::OwnedAgentWorkspace {
             owner_user_id: binding.identity.owner_user_id.clone(),
@@ -76,7 +88,7 @@ pub(crate) async fn personal_workspace_scope(
         },
         turn_id: binding.assistant_turn_id.clone(),
         purpose,
-        environment: false,
+        environment,
     }))
 }
 
@@ -209,6 +221,7 @@ pub struct SandboxClient {
     /// the distinction matters: see [`SandboxClient::egress_available`].
     egress: std::sync::atomic::AtomicU8,
     workspace: std::sync::atomic::AtomicBool,
+    environment: std::sync::atomic::AtomicBool,
 }
 
 /// Encoding for [`SandboxClient::egress`]. An atomic rather than a lock: it is
@@ -233,6 +246,7 @@ impl SandboxClient {
             http,
             egress: std::sync::atomic::AtomicU8::new(EGRESS_UNKNOWN),
             workspace: std::sync::atomic::AtomicBool::new(false),
+            environment: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -266,6 +280,16 @@ impl SandboxClient {
             health
                 .as_ref()
                 .is_some_and(|health| health.status == "ok" && health.workspace == Some(true)),
+            Ordering::Release,
+        );
+        // Unlike egress, an unknown environment capability reads as *absent*:
+        // the only ways to land there are a runner older than the field or one
+        // not configured for Agent Substrate, and both mean the environment
+        // option must stay hidden rather than offered and guaranteed to fail.
+        self.environment.store(
+            health
+                .as_ref()
+                .is_some_and(|health| health.status == "ok" && health.environment == Some(true)),
             Ordering::Release,
         );
         match health.and_then(|h| h.egress) {
@@ -1328,6 +1352,7 @@ impl TextFile {
 mod browse;
 mod capture;
 mod convert_edit;
+mod environment;
 mod generate_export;
 mod office;
 mod read;
@@ -1349,6 +1374,7 @@ pub use video::*;
 mod workspace_tests;
 
 mod workspace_client;
+pub use environment::{environment_active, environment_scope_flag};
 pub use workspace_client::{WorkspaceClientError, WorkspaceReply};
 
 #[cfg(test)]

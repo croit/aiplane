@@ -1286,6 +1286,10 @@ const ACTIVITY_LOG_WRITERS: &[Allowed] = &[
         why: "directed consent and its management audit event share one write transaction",
     },
     Allowed {
+        path: "aiplane-agents/src/db/agent_environments.rs",
+        why: "the environment enable and its deletion audit share their change's transaction",
+    },
+    Allowed {
         path: "aiplane-runtime/src/agents/audit.rs",
         why: "the runtime's one door for run events: bounded, and it stops a run whose event \
               cannot be written",

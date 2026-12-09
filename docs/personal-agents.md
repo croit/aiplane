@@ -59,6 +59,10 @@ can run with the same personal agent context and durable approvals.
 | `PUT /api/v0/agents/{id}/memories/{memory_id}` | Updates a note under explicit `scope` and the same byte bound and current write rights. |
 | `DELETE /api/v0/agents/{id}/memories/{memory_id}` | Deletes an authorized note under explicit `?scope=agent` or `?scope=organization`. |
 | `GET /api/v0/agents/{id}/activity` | Lists the owned agent's audited activity, newest first; accepts `cursor` and `limit`. |
+| `GET /api/v0/agents/{id}/environment` | Reports the environment: `available` (the runner hosts environments), `permitted` (the caller's groups hold `can_use_agent_environment` now), `enabled` (a row exists), the stored `state` and last `error`, and the runner's live `runtime` status when the caller may see it (else a translated `reason`). |
+| `PUT /api/v0/agents/{id}/environment` | Turns the environment on: provisions the row, asks the runner to `ensure`, and lands on `ready`; idempotent once ready. A runner that hosts no environments answers `503`; a failed runner call persists the row at `failed` with the reason and answers a non-2xx. Requires `can_use_agent_environment`. |
+| `POST /api/v0/agents/{id}/environment/suspend` | Checkpoints the running environment now; the owner's switch stays on. Requires `can_use_agent_environment`. |
+| `DELETE /api/v0/agents/{id}/environment` | Turns the environment off for good: the runner's `delete` first, then the row goes and the event is recorded. A runner failure keeps the row at `failed` and answers the envelope. Requires `can_use_agent_environment`. |
 | `POST /api/v0/agents/{id}/sessions` | Creates a private chat session owned by the user and associated with the active agent. |
 
 Lifecycle routes require `can_manage_personal_agents`. Administrators configure it in the
@@ -199,6 +203,21 @@ output into `/work` to deliver it in the conversation.
 Persistent storage is available only with a configured persistent runner volume
 and a successful local rootful Linux/gVisor mount proof at runner startup. An
 unverified runner shows unavailability; it does not substitute scratch storage.
+
+An agent can additionally own a persistent **environment** — one long-lived
+sandbox that keeps its filesystem between turns ([agent environments](agents-environment.md)).
+The owner turns it on and off under `/api/v0/agents/{id}/environment`, and the
+same flag gates running in it: turning tools on and off, running tools in it
+and reaching its files require `can_use_agent_environment` on one of the
+owner's groups *at the time of the request*, checked like every other
+permission; administrators hold it, fresh groups default to disabled. The
+runner reports whether it hosts environments, and a runner that does not hides
+the option. Enabling and deleting are recorded in the agent's activity log as
+`agent_environment_enabled` and `agent_environment_deleted`; suspending is not
+(a checkpoint changes where the actor sits, not what the owner did to the
+agent). With an environment ready, `run_in_sandbox` and the Files tab operate
+in it; without one — or once the permission is revoked — the agent keeps the
+ordinary per-turn sandbox. Deleting the agent retires the environment with it.
 The workspace API supports personal ownership. Browser logins persist in the
 Agent's server-side browser profile; a self-service browser-profile reset is not
 implemented. See the complete

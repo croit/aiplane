@@ -55,3 +55,5 @@ groups-identity-create = Crear un grupo para esto
 groups-matrix-section-families = Familias completas
 groups-field-manage-personal-agents = Gestor de agentes personales
 groups-field-manage-personal-agents-help = Los miembros pueden crear, listar, activar y desactivar sus agentes personales. Los administradores ya tienen este permiso. No concede gestión de agentes ni acceso a herramientas.
+groups-field-use-agent-environment = Entorno de agente
+groups-field-use-agent-environment-help = Los miembros pueden activar y usar el entorno persistente de sus agentes personales. Los administradores ya tienen este permiso. No concede gestión de agentes ni acceso a herramientas.

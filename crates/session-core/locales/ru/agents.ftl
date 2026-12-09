@@ -38,6 +38,11 @@ agent-workspace-error-not-found = Запись не найдена. Обнови
 agent-workspace-error-too-large = Файл или каталог превышает лимит рабочего пространства. Используйте файл или каталог меньшего размера.
 agent-workspace-error-invalid = Некорректный запрос. Проверьте путь и повторите попытку.
 agent-workspace-error-failed = Операция не выполнена. Обновите страницу и повторите попытку.
+agent-environment-error-unavailable = Исполнитель sandbox не размещает среды агентов. Попросите администратора настроить его или оставьте среду выключенной.
+agent-environment-error-forbidden = Вам нельзя использовать среды агентов. Запросите у администратора право «Среда агента».
+agent-environment-error-not-found = У этого агента нет среды для удаления.
+agent-environment-error-conflict = У этого агента нет среды для приостановки. Сначала включите среду.
+agent-environment-error-failed = Операция со средой не удалась. Проверьте исполнитель sandbox и повторите попытку.
 
 agent-workspace-heading = Рабочая область
 agent-workspace-intro = Файлы в этой рабочей области сохраняются между запусками агента. Скачайте файлы, чтобы просмотреть их.

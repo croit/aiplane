@@ -38,6 +38,11 @@ agent-workspace-error-not-found = No se encontró esta entrada. Recarga el direc
 agent-workspace-error-too-large = El archivo o directorio supera el límite del espacio de trabajo. Usa uno más pequeño.
 agent-workspace-error-invalid = La solicitud no es válida. Comprueba la ruta e inténtalo de nuevo.
 agent-workspace-error-failed = La operación ha fallado. Recarga e inténtalo de nuevo.
+agent-environment-error-unavailable = El ejecutor de sandbox no aloja entornos de agente. Pide a tu administrador que lo configure, o deja el entorno desactivado.
+agent-environment-error-forbidden = No puedes usar entornos de agente. Pide el permiso Entorno de agente a tu administrador.
+agent-environment-error-not-found = Este agente no tiene un entorno que eliminar.
+agent-environment-error-conflict = Este agente no tiene un entorno que suspender. Activa primero el entorno.
+agent-environment-error-failed = La operación del entorno falló. Revisa el ejecutor de sandbox e inténtalo de nuevo.
 
 agent-workspace-heading = Espacio de trabajo
 agent-workspace-intro = Los archivos de este espacio de trabajo se conservan entre ejecuciones del agente. Descárguelos para consultarlos.
