@@ -284,9 +284,12 @@ macro_rules! tls_server {
                     .unwrap();
             roots.add_parsable_certificates(certificates);
             let verifier = RecordingVerifier {
-                inner: WebPkiClientVerifier::builder(Arc::new(roots))
-                    .build()
-                    .unwrap(),
+                inner: WebPkiClientVerifier::builder_with_provider(
+                    Arc::new(roots),
+                    ate::provider(),
+                )
+                .build()
+                .unwrap(),
                 shown: shown.clone(),
             };
             // The hybrid group alone: a client gets through only by negotiating it.
