@@ -102,7 +102,14 @@ a podman container. The runner resumes a suspended actor first.
 
 Inside the actor `sandbox-agent serve` listens on port 80 and serves
 `POST /run`, `POST /workspace` and, in slice 2, `/services`. The ate router
-admits only the runner's identity, so nothing else reaches it.
+admits only the runner's identity, so nothing else reaches it. `/run` executes
+into a scratch dir that never outlives the response and one at a time;
+`/workspace` applies the operation under `SANDBOX_AGENT_WORKSPACE` (default
+`/workspace`) with the runner's path rules and statuses, and answers `busy` for a
+`list` while a run holds the environment. `retire` is the runner's operation, so
+the actor refuses it, and a body must declare `Content-Length`. The endpoints,
+the error envelope and both deviations are in
+[the in-image agent](sandbox.md#the-in-image-agent-sandbox-agent).
 
 ## Network
 
