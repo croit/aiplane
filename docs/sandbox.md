@@ -102,6 +102,97 @@ shell": python + data/science stack, LibreOffice, pandoc, typst, ffmpeg, duckdb,
 ripgrep/jq, tshark, tesseract OCR, headless chromium. Default per call: **no
 network** (and single-use, unless kept alive as a per-turn lease).
 
+### The in-image agent (`sandbox-agent`)
+
+`sandbox-image/sandbox-agent` is a Python-3-stdlib-only program with two modes
+around one job implementation (`run_job`), so the code that stages inputs, runs
+the interpreter, collects artifacts and clamps streams exists exactly once.
+
+**stdin job mode** (`sandbox-agent`, no arguments) is what the runner drives
+today, one process per job through `podman exec -i`: one `RunRequest` JSON in on
+stdin, one `RunResponse` JSON out on stdout, then exit. The image's own `CMD`
+stays `sleep infinity`, so nothing about the per-job container's uid, read-only
+rootfs or entrypoint changes. A request it cannot honor at all — an unsafe input
+filename, undecodable base64, an unsupported language, a wrong-typed field — comes
+back as a RunResponse with `exit_code: 2` and the reason on `stderr`, never a
+traceback. A response over 60 KiB spills to a temp file whose name is the only
+thing on stdout, because gVisor truncates `podman exec` stdout at 64 KiB (see
+`read_spill` in `backend.rs`). With host-backed scratch the runner sets
+`SANDBOX_ARTIFACTS_INPLACE=1` and the agent reports artifact metadata without the
+bytes.
+
+**Serve mode** (`sandbox-agent serve [--port N]`, default port 80) is the actor
+of a [personal agent environment](agents-environment.md): one long-lived
+listener inside one long-lived machine, started by the environment's actor
+template rather than the image's entrypoint, which stays `sleep infinity` for
+the single-use job path. The environment's own code shares the machine, so the
+surface is deliberately tiny and stdlib-only, and it is reachable only from the
+runner through the ate router.
+
+| Method | Path | Answer |
+|---|---|---|
+| GET | `/healthz` | `200` `{"status":"ok"}`. |
+| POST | `/run` | The same `RunRequest` as stdin mode, answered as the same `RunResponse` with `200`. An extra field is ignored, `workspace` included. |
+| POST | `/workspace` | One `WorkspaceOperation` applied to the environment's workspace. See below. |
+
+Anything else is `404`, and a known path with the wrong method is `405`. Every
+non-2xx is the shared error envelope, `{"error":{"message":…,"type":…,"code":…}}`
+with `type` `invalid_request_error` for a 4xx and `server_error` for a 5xx, and a
+snake_case `code` of `bad_request`, `not_found`, `method_not_allowed`,
+`length_required`, `payload_too_large`, `conflict`, `unavailable` or `internal`.
+See [error handling](errors.md) for why the message says what was attempted, what
+went wrong and what to do.
+
+A `/run` job runs into a fresh `mkdtemp` scratch directory under
+`SANDBOX_AGENT_WORK` (default `/work`) which is removed before the response is
+answered, so a persistent environment never accumulates a previous job's output
+and the produced-file walk never mistakes one for its own. Artifacts are inline
+base64 as in stdin mode; `SANDBOX_ARTIFACTS_INPLACE` is ignored, since a socket
+response has no reason to be read off a mount. **One `/run` at a time is
+deliberate**: one environment is one machine with one workspace and one set of
+ports, so concurrent jobs would read each other's half-written files and collide
+on anything either serves — and the runner serialises a turn's tool calls anyway.
+Read-only workspace operations do answer while a run is in flight.
+
+Body handling: a declared `Content-Length` over 96 MiB
+(`shared::sandbox::MAX_RUN_REQUEST_BYTES`) is refused with `413` before a byte is
+read, and the body is read in bounded chunks regardless, so a lying header cannot
+exhaust the environment. A POST with no `Content-Length` is refused with `411` —
+a deviation from the runner, which reads a chunked body up to the same cap; the
+runner is the actor's only client and always knows the length it serialised.
+
+`POST /workspace` takes the runner's `WorkspaceRequest` wrapper,
+`{"workspace":{"owner_user_id":…,"agent_id":…},"operation":{"kind":…}}` (plus the
+optional `environment` boolean), and ignores the identity: the runner checked it,
+it is the only thing that can reach the port, and inside the environment there is
+nothing else to authorize against. Operations apply under
+`SANDBOX_AGENT_WORKSPACE` (default `/workspace`, created at serve start) with the
+runner's rules mirrored: a relative UTF-8 path of at most 4096 bytes and 32
+components, no empty, `.` or `..` component, so no absolute path and no
+traversal; every directory component opened `O_DIRECTORY|O_NOFOLLOW` from the
+held parent fd, so a symlink inside the workspace is a `409`, never a way out.
+
+| Operation | Success | Refusals |
+|---|---|---|
+| `list {path, after}` | `200` `{entries, next_cursor, busy}` flattened as the runner's, sorted by name, 100 to a page, `modified_at` as `%Y-%m-%dT%H:%M:%SZ` in UTC; `busy` true while a `/run` holds the environment | `400` a cursor that is not one filename, `409` an entry that is neither file nor directory, `503` over the 10 000-entry scan budget, `404` no such directory |
+| `read {path}` | `200`, body the raw bytes, `application/octet-stream` | `404` missing, `409` not a regular file, `413` over 50 MiB (`STAGE_TOTAL_MAX_BYTES`) |
+| `write {path, content_b64}` | `204`, atomically: temp file in the target directory, fsync, rename | `400` invalid base64 (`validate=True`, an API boundary here), `413` over 50 MiB, `404` missing parent, `409` the name is not a regular file, `409` while a `/run` holds the environment |
+| `create_folder {path}` | `204`, mode `0700` | `404` missing parent, `409` it exists already or a component is a file, `409` while busy |
+| `remove {path}` | `204` | `404` missing, `409` a non-empty directory or anything that is not a regular file or directory, `409` while busy |
+| `retire` | — | `400`: retirement is the runner's operation over its own storage layout and owner manifests; the actor's equivalent is deleting the environment. |
+
+Any other filesystem failure is `503`. The runner's owner manifests and
+private-mode checks have no counterpart here: `/workspace` is a plain directory of
+an environment that already belongs to one owner.
+
+```sh
+mise run test-sandbox-agent   # both modes, in-process, port 0: no container needed
+```
+
+`backend::local_tests` in `crates/sandbox-runner/src/backend.rs` covers stdin
+mode through the real `LocalBackend`, so the runner's side of the contract is
+pinned from the Rust side.
+
 ### What's in the gold image
 
 A batteries-included "system-engineer shell" so the model can debug logs,
@@ -536,7 +627,7 @@ against `SANDBOX_MAX_LEASES`).
 | `crates/sandbox-runner/` | The runner service (warm pool, podman + OCI-runtime orchestration, `/run` API). |
 | `crates/aiplane-runtime/src/server/tools/sandbox/` | AIplane sandbox tools. |
 | `crates/shared/src/sandbox.rs` | The runner↔gateway wire contract. |
-| `sandbox-image/` | The gold workload image (`Containerfile` + `sandbox-agent`). |
+| `sandbox-image/` | The gold workload image (`Containerfile` + `sandbox-agent`, plus `test_sandbox_agent.py`). |
 | `deploy/sandbox-runner/Containerfile` | The runner image — built by CI; the host runner binary is extracted from it. |
 | `deploy/sandbox/sandbox-runner.service` | Host systemd unit for the runner. |
 | `deploy/quadlet/*.{container,network}`, `squid.conf`, `allowlist.txt` | Network + egress-proxy Quadlets and config. |
@@ -777,6 +868,7 @@ cargo test -p shared -p sandbox-runner -p gateway sandbox
 - `shared` / gateway tests cover the wire contract + tool plumbing (wiremock stands in for the runner).
 - `sandbox-runner` pool tests use a fake backend.
 - `backend::local_tests` runs the **real** `sandbox-agent` via `python3` end-to-end (file in → run → artifact out), so the agent contract is verified without any container.
+- `mise run test-sandbox-agent` runs `sandbox-image/test_sandbox_agent.py`: the stdin contract as a subprocess, and `serve` mode against the real server bound to port 0 in-process (`test_sandbox_agent.py` — the agent itself has no suffix, so it is loaded by path).
 
 **2. Manual end-to-end with the `local-unsafe` backend** — runs code directly on your host (NO isolation; dev only), so you can drive the full gateway → runner → agent path on macOS:
 
