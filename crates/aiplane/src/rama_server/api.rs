@@ -116,6 +116,7 @@ pub(crate) async fn me_response(state: &RamaState, user_id: &str) -> Response {
         is_admin: state.rbac.is_admin(&role_ids),
         can_manage_agents: state.rbac.can_manage_agents(&role_ids),
         can_manage_personal_agents: state.rbac.can_manage_personal_agents(&role_ids),
+        can_use_agent_environment: state.rbac.can_use_agent_environment(&role_ids),
         role_ids,
         allowed_tools,
         features: aiplane_core::server::settings::enabled_sections(&state.config()),

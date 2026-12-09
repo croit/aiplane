@@ -38,6 +38,11 @@ agent-workspace-error-not-found = Dieser Eintrag wurde nicht gefunden. Lade das 
 agent-workspace-error-too-large = Die Datei oder das Verzeichnis überschreitet das Speicherlimit. Verwende eine kleinere Datei oder ein kleineres Verzeichnis.
 agent-workspace-error-invalid = Die Anfrage ist ungültig. Prüfe den Pfad und versuche es erneut.
 agent-workspace-error-failed = Die Aktion im Arbeitsbereich ist fehlgeschlagen. Lade ihn neu und versuche es erneut.
+agent-environment-error-unavailable = Der Sandbox-Runner bietet keine Agenten-Umgebungen. Bitten Sie Ihre Administration um die Einrichtung, oder lassen Sie die Umgebung aus.
+agent-environment-error-forbidden = Sie dürfen keine Agenten-Umgebungen nutzen. Bitten Sie Ihre Administration um die Berechtigung Agenten-Umgebung.
+agent-environment-error-not-found = Dieser Agent hat keine Umgebung zum Entfernen.
+agent-environment-error-conflict = Dieser Agent hat keine Umgebung zum Anhalten. Schalte die Umgebung zuerst ein.
+agent-environment-error-failed = Die Umgebungoperation ist fehlgeschlagen. Prüfen Sie den Sandbox-Runner und versuchen Sie es erneut.
 
 agent-workspace-heading = Arbeitsbereich
 agent-workspace-intro = Dateien in diesem Arbeitsbereich bleiben über Agenten-Ausführungen hinweg erhalten. Lade Dateien herunter, um sie anzusehen.

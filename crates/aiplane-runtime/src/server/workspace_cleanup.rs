@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use aiplane_agents::db::workspace_cleanup::{self, CleanupErrorCode};
 use aiplane_core::server::db::{DbError, Pool};
 use jiff::Timestamp;
-use shared::sandbox::{OwnedAgentWorkspace, WorkspaceOperation, WorkspaceRequest};
+use shared::sandbox::{
+    EnvironmentOperation, OwnedAgentWorkspace, WorkspaceOperation, WorkspaceRequest,
+};
 
 use crate::rama_server::state::RamaState;
 use crate::server::tools::sandbox::{SandboxClient, WorkspaceClientError, WorkspaceReply};
@@ -52,7 +54,9 @@ async fn drain_once(
             )
             .await
             {
-                Ok(Ok(WorkspaceReply::Changed)) => Ok(()),
+                Ok(Ok(WorkspaceReply::Changed)) => {
+                    retire_environment(client, &claim.owner_user_id, &claim.agent_id).await
+                }
                 Ok(Err(WorkspaceClientError::Unavailable)) => Err(CleanupErrorCode::Unavailable),
                 Ok(Err(WorkspaceClientError::Conflict)) => Err(CleanupErrorCode::Conflict),
                 _ => Err(CleanupErrorCode::Failed),
@@ -70,6 +74,40 @@ async fn drain_once(
         processed += 1;
     }
     Ok(processed)
+}
+
+/// Delete the retired agent's environment on the runner, as one retirement
+/// of everything the agent stored outside its turn containers.
+///
+/// The `agent_environments` row is already gone when this runs (the agent
+/// deletion cascades it, and the cleanup queue is filled by a DB trigger the
+/// deletion fires), so the call cannot be conditional on the row. It is
+/// instead conditional on the runner's own capability — a runner that does
+/// not host environments never hosted this one's — and the runner's `delete`
+/// is idempotent: an agent without an environment answers as absent (a 404,
+/// which is a completed deletion here). A failure keeps the claim retryable,
+/// exactly like the workspace retire's.
+async fn retire_environment(
+    client: &SandboxClient,
+    owner_user_id: &str,
+    agent_id: &str,
+) -> Result<(), CleanupErrorCode> {
+    if !client.environment_supported() {
+        return Ok(());
+    }
+    let call = client.environment(
+        EnvironmentOperation::Delete,
+        OwnedAgentWorkspace {
+            owner_user_id: owner_user_id.to_string(),
+            agent_id: agent_id.to_string(),
+        },
+    );
+    match tokio::time::timeout(Duration::from_secs(30), call).await {
+        Ok(Ok(_)) | Ok(Err(WorkspaceClientError::NotFound)) => Ok(()),
+        Ok(Err(WorkspaceClientError::Unavailable)) => Err(CleanupErrorCode::Unavailable),
+        Ok(Err(WorkspaceClientError::Conflict)) => Err(CleanupErrorCode::Conflict),
+        _ => Err(CleanupErrorCode::Failed),
+    }
 }
 
 #[cfg(test)]
@@ -105,6 +143,129 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn agent_deletion_retirement_also_deletes_the_environment() {
+        for (environment_status, remaining, error) in
+            [(204, 0, None), (404, 0, None), (500, 1, Some("failed"))]
+        {
+            let pool = queue().await;
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/healthz"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({"status":"ok","workspace":true,"environment":true}),
+                ))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/workspace"))
+                .and(body_json(serde_json::json!({"workspace":{"owner_user_id":"deleted-owner","agent_id":"00000000-0000-4000-8000-000000000001"},"operation":{"kind":"retire"},"environment":false})))
+                .respond_with(ResponseTemplate::new(204))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/environment"))
+                .and(body_json(serde_json::json!({"workspace":{"owner_user_id":"deleted-owner","agent_id":"00000000-0000-4000-8000-000000000001"},"operation":"delete"})))
+                .respond_with(ResponseTemplate::new(environment_status).set_body_json(serde_json::json!({"state":"absent"})))
+                .mount(&server)
+                .await;
+            let client = SandboxClient::new(
+                Arc::new(SandboxConfig {
+                    enabled: true,
+                    runner_url: server.uri(),
+                    timeout_secs: 2,
+                    max_artifact_bytes: 1024,
+                }),
+                crate::server::state::RuntimeSettings::new_handle("https://gateway.example"),
+            );
+            assert_eq!(
+                drain_once(
+                    &pool,
+                    Some(client.as_ref()),
+                    "2026-02-01T00:00:00Z".parse().unwrap()
+                )
+                .await
+                .unwrap(),
+                1
+            );
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM agent_workspace_cleanup")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap(),
+                remaining
+            );
+            if let Some(error) = error {
+                assert_eq!(
+                    sqlx::query_scalar::<_, String>(
+                        "SELECT last_error_code FROM agent_workspace_cleanup"
+                    )
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap(),
+                    error
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn environmentless_runner_retires_workspaces_without_an_environment_call() {
+        let pool = queue().await;
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/healthz"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"status":"ok","workspace":true,"environment":false}),
+            ))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/workspace"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/environment"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        let client = SandboxClient::new(
+            Arc::new(SandboxConfig {
+                enabled: true,
+                runner_url: server.uri(),
+                timeout_secs: 2,
+                max_artifact_bytes: 1024,
+            }),
+            crate::server::state::RuntimeSettings::new_handle("https://gateway.example"),
+        );
+        assert_eq!(
+            drain_once(
+                &pool,
+                Some(client.as_ref()),
+                "2026-02-01T00:00:00Z".parse().unwrap()
+            )
+            .await
+            .unwrap(),
+            1
+        );
+        assert!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM agent_workspace_cleanup")
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+                == 0
+        );
+        assert!(
+            server
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .all(|request| request.url.path() != "/environment")
+        );
+    }
+
+    #[tokio::test]
     async fn workspace_cleanup_acknowledges_only_completed_retirement_and_keeps_conflicts() {
         for (status, remaining, error) in [
             (204, 0, None),
@@ -122,7 +283,7 @@ mod tests {
                 .mount(&server)
                 .await;
             Mock::given(method("POST")).and(path("/workspace"))
-                .and(body_json(serde_json::json!({"workspace":{"owner_user_id":"deleted-owner","agent_id":"00000000-0000-4000-8000-000000000001"},"operation":{"kind":"retire"}})))
+                .and(body_json(serde_json::json!({"workspace":{"owner_user_id":"deleted-owner","agent_id":"00000000-0000-4000-8000-000000000001"},"operation":{"kind":"retire"},"environment":false})))
                 .respond_with(ResponseTemplate::new(status)).mount(&server).await;
             let client = SandboxClient::new(
                 Arc::new(SandboxConfig {

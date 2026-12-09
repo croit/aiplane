@@ -55,3 +55,5 @@ groups-identity-create = Create a group for this
 groups-matrix-section-families = Whole families
 groups-field-manage-personal-agents = Personal agent manager
 groups-field-manage-personal-agents-help = Members can create, list, activate and deactivate their personal agents. Admins hold this already. This permission does not grant agent management or tool access.
+groups-field-use-agent-environment = Agent environment
+groups-field-use-agent-environment-help = Members can turn on and use the persistent environment of their personal agents. Admins hold this already. This permission does not grant agent management or tool access.

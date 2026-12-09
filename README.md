@@ -228,6 +228,10 @@ Personal agent lifecycle management and directed communication consent changes
 require `can_manage_personal_agents`, enabled through
 **Administration → Access → Groups**. Admins hold this permission; fresh groups
 default to disabled. It is independent of agent management and tool grants.
+A personal agent's optional persistent environment is gated separately by
+`can_use_agent_environment` on the same form — admins hold it, fresh groups
+default to disabled, and a sandbox runner that reports `environment: false`
+hides the option for everyone.
 The active count defaults to four per user and four per organization, configured
 independently by `agents.max_active_per_user` and
 `agents.max_active_per_organization` under

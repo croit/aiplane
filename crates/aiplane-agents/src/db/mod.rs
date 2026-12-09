@@ -13,6 +13,7 @@ pub mod agent_audit;
 pub mod agent_channels;
 pub mod agent_connections;
 pub mod agent_delegation;
+pub mod agent_environments;
 pub mod agent_memories;
 pub mod agent_retention;
 pub mod agent_sessions;

@@ -54,3 +54,5 @@ groups-identity-create = 为此创建一个组
 groups-matrix-section-families = 整个系列
 groups-field-manage-personal-agents = 个人智能体 管理者
 groups-field-manage-personal-agents-help = 成员可以创建、查看、启用和停用自己的个人智能体。管理员已拥有此权限。此权限不授予代理管理权限或工具访问权限。
+groups-field-use-agent-environment = 代理环境
+groups-field-use-agent-environment-help = 成员可以为其个人智能体启用并使用持久环境。管理员已拥有此权限。此权限不授予代理管理权限或工具访问权限。

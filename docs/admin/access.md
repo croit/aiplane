@@ -27,6 +27,19 @@ immediately. Revoking it blocks lifecycle management and consent changes, but do
 Agents or stop existing runs. Current user/tool grants, active state and approval
 rules continue to govern execution. See [Agents](../personal-agents.md).
 
+The **Agent environment** switch grants `can_use_agent_environment`: members can
+turn on the persistent environment of their own personal agents, run their tools
+in it and reach its files ([agent environments](../agents-environment.md)).
+Administrators hold this permission implicitly; fresh groups default to
+disabled. It is resolved at the time of each request, so revoking it takes the
+environment away from execution immediately — the agent falls back to the
+ordinary per-turn sandbox — and it grants neither personal-agent lifecycle
+management, nor ordinary agent management, nor additional tool access. The
+runner decides whether environments exist at all: one that reports
+`environment: false` hides the option for everyone. The saved group flag is
+`can_use_agent_environment`, set with `PUT /api/v0/admin/groups` and reported by
+`GET /api/v0/me`; live RBAC reload applies changes immediately.
+
 ![The Engineering group with Personal agent manager enabled and Agent manager disabled. Synthetic data in the real group form.](../img/guide/agent-management-permission.png)
 
 *Independent personal agent management in the existing group form. The wildcard
@@ -133,6 +146,7 @@ The page shows summary metrics and breakdowns by backend, source, model and toke
 | Admin page returns forbidden | One of the effective groups shown for the signed-in identity has **Admin** switched on |
 | Group does not match | Actual observed OIDC values, group mapping and effective roles |
 | Agents management unavailable | `can_manage_personal_agents` on a resolved group |
+| Environment option hidden or refused | `can_use_agent_environment` on a resolved group, and the runner reporting `environment: true` |
 | Builder unavailable | `can_manage_agents` on a resolved group |
 | Token cannot request a model | Token scope and owner access to the model's pool |
 | Limit has no effect | `limits.enabled`, subject/model match and pool `enforce_limits`; a more specific override for that user or model replaces it in every window; a cost limit never refuses a model priced at zero |

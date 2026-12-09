@@ -55,3 +55,5 @@ groups-identity-create = Gruppe dafür anlegen
 groups-matrix-section-families = Ganze Familien
 groups-field-manage-personal-agents = Persönliche Agenten verwalten
 groups-field-manage-personal-agents-help = Mitglieder können ihre persönlichen Agenten erstellen, auflisten, aktivieren und deaktivieren. Administratoren besitzen diese Berechtigung bereits. Sie gewährt keine Agentenverwaltung und keinen Werkzeugzugriff.
+groups-field-use-agent-environment = Agenten-Umgebung
+groups-field-use-agent-environment-help = Mitglieder können die persistente Umgebung ihrer persönlichen Agenten aktivieren und nutzen. Administratoren besitzen diese Berechtigung bereits. Sie gewährt keine Agentenverwaltung und keinen Werkzeugzugriff.

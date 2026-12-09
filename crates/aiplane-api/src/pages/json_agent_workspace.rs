@@ -238,6 +238,7 @@ async fn authority(
 async fn operate(
     state: &RamaState,
     owner: &str,
+    owner_oidc_values: &[String],
     id: &str,
     operation: WorkspaceOperation,
     lang: Lang,
@@ -248,6 +249,16 @@ async fn operate(
     ),
     Response,
 > {
+    // The Files tab reads and writes the environment's own `/workspace` when
+    // the agent has one ready and the owner still holds the permission; the
+    // gateway derives that, never the request.
+    let environment = aiplane_runtime::server::tools::sandbox::environment_active(
+        state,
+        owner_oidc_values,
+        id,
+        shared::sandbox::WorkspacePurpose::Workspace,
+    )
+    .await;
     let response = match state.sandbox_client() {
         Some(client) => {
             client
@@ -257,7 +268,7 @@ async fn operate(
                         agent_id: id.into(),
                     },
                     operation,
-                    environment: false,
+                    environment,
                 })
                 .await
         }
@@ -311,6 +322,7 @@ pub async fn list(State(state): State<Arc<RamaState>>, req: Request) -> Response
         operate(
             &state,
             &user.id,
+            &user.roles,
             &owned_agent.agent.principal.id,
             WorkspaceOperation::List {
                 path: path.clone(),
@@ -345,6 +357,7 @@ pub async fn file_get(State(state): State<Arc<RamaState>>, req: Request) -> Resp
         operate(
             &state,
             &user.id,
+            &user.roles,
             &owned_agent.agent.principal.id,
             WorkspaceOperation::Read { path: path.clone() },
             lang
@@ -399,6 +412,7 @@ pub async fn file_put(State(state): State<Arc<RamaState>>, req: Request) -> Resp
     changed(
         &state,
         &user.id,
+        &user.roles,
         &owned_agent.agent.principal.id,
         WorkspaceOperation::Write {
             path,
@@ -420,6 +434,7 @@ pub async fn folder_create(State(state): State<Arc<RamaState>>, req: Request) ->
     changed(
         &state,
         &user.id,
+        &user.roles,
         &owned_agent.agent.principal.id,
         WorkspaceOperation::CreateFolder { path: body.path },
         lang,
@@ -434,6 +449,7 @@ pub async fn entry_delete(State(state): State<Arc<RamaState>>, req: Request) -> 
     changed(
         &state,
         &user.id,
+        &user.roles,
         &owned_agent.agent.principal.id,
         WorkspaceOperation::Remove { path },
         lang,
@@ -444,11 +460,13 @@ pub async fn entry_delete(State(state): State<Arc<RamaState>>, req: Request) -> 
 async fn changed(
     state: &RamaState,
     owner: &str,
+    owner_oidc_values: &[String],
     id: &str,
     operation: WorkspaceOperation,
     lang: Lang,
 ) -> Response {
-    let (_, response) = or_return!(operate(state, owner, id, operation, lang).await);
+    let (_, response) =
+        or_return!(operate(state, owner, owner_oidc_values, id, operation, lang).await);
     match response {
         Ok(WorkspaceReply::Changed) => super::no_content(),
         Err(error) => workspace_error(error, lang),

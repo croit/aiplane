@@ -60,7 +60,7 @@ integrations and features vary with each installation's configuration.*
 - [Personal agent scheduled and event-driven work](guide/automation-and-inbox.md#run-scheduled-or-event-driven-work-as-an-agent).
 - [Organization agent webhooks](agents-webhooks.md): event-driven private runs with retained published versions, own identities, secret rotation and explicit replay.
 - [Personal agent files](personal-agents.md#personal-agent-files) and the [workspace design](agents-workspace.md): persistent file storage and agent-owned browser profiles on supported runner deployments.
-- [Agent environments](agents-environment.md): an optional persistent, isolated machine per personal agent on Agent Substrate (design, in progress).
+- [Agent environments](agents-environment.md): an optional persistent, isolated machine per personal agent on Agent Substrate (gateway slice implemented; runner backend and UI pending).
 - [Agent identities](agents-identities.md): personal and organization agent-owned connector identities.
 - [Organization agents](agents-organizations.md): ownership, membership, configuration, own OAuth credentials, private conversations and pinned scheduled or event-driven work, with exact-turn Stop, writer-only Inbox decisions, isolated agent notes and shared organization knowledge.
 - [Memory curation proposal](agents-memory-curation.md): planned reviewed learning through existing scheduling and approval mechanisms.

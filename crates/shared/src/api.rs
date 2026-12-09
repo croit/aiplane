@@ -46,6 +46,10 @@ pub struct Me {
     pub can_manage_agents: bool,
     #[serde(default)]
     pub can_manage_personal_agents: bool,
+    /// Whether the user may turn on and use a personal agent's persistent
+    /// environment (`docs/agents-environment.md`).
+    #[serde(default)]
+    pub can_use_agent_environment: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]

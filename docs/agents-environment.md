@@ -1,6 +1,7 @@
 # Agent environments
 
-Status: design confirmed, implementation in progress (slice 1).
+Status: backend slice 1 implemented (gateway, migration, runner client and
+JSON API; runner ate backend and the environment UI toggle pending).
 
 A personal agent can optionally own a **persistent environment**: one long-lived,
 isolated machine that keeps its whole filesystem and its running processes
@@ -69,7 +70,7 @@ are out of scope.
 
 ```sql
 agent_environments:
-    agent_id    TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE
+    agent_id    TEXT PRIMARY KEY REFERENCES agents(principal_id) ON DELETE CASCADE
     state       TEXT NOT NULL   -- provisioning | ready | failed | deleting
     error       TEXT NULL       -- the last provisioning or deletion failure, as reported
     created_at  TEXT NOT NULL
@@ -96,9 +97,11 @@ OwnedAgentWorkspace, operation }` with the operations:
 | `delete` | Deletes the actor and its egress policy; the environment's files are gone. |
 
 Execution and files reuse the existing endpoints. A `RunRequest` whose
-`workspace` scope has `purpose: environment`, and a `WorkspaceRequest` with
+`workspace` scope carries `environment: true`, and a `WorkspaceRequest` with
 `environment: true`, are forwarded by the runner to the agent's actor instead of
-a podman container. The runner resumes a suspended actor first.
+a podman container (the `purpose` stays `workspace` or `browser`; the
+environment is a separate flag the gateway derives, never a purpose). The
+runner resumes a suspended actor first.
 
 Inside the actor `sandbox-agent serve` listens on port 80 and serves
 `POST /run`, `POST /workspace` and, in slice 2, `/services`. The ate router

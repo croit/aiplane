@@ -38,6 +38,11 @@ agent-workspace-error-not-found = Cette entrée est introuvable. Rechargez le r�
 agent-workspace-error-too-large = Le fichier ou le répertoire dépasse la limite de l’espace de travail. Utilisez un fichier ou un répertoire plus petit.
 agent-workspace-error-invalid = La demande est invalide. Vérifiez le chemin et réessayez.
 agent-workspace-error-failed = L’opération a échoué. Rechargez et réessayez.
+agent-environment-error-unavailable = L’exécuteur sandbox n’héberge pas d’environnements d’agent. Demande à ton administrateur de le configurer, ou laisse l’environnement désactivé.
+agent-environment-error-forbidden = Tu ne peux pas utiliser d’environnements d’agent. Demande le droit Environnement d’agent à ton administrateur.
+agent-environment-error-not-found = Cet agent n’a pas d’environnement à supprimer.
+agent-environment-error-conflict = Cet agent n’a pas d’environnement à suspendre. Active d’abord l’environnement.
+agent-environment-error-failed = L’opération sur l’environnement a échoué. Vérifie l’exécuteur sandbox et réessaie.
 
 agent-workspace-heading = Espace de travail
 agent-workspace-intro = Les fichiers de cet espace de travail sont conservés entre les exécutions de l’agent. Téléchargez-les pour les consulter.

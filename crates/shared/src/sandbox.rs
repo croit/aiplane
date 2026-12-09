@@ -111,7 +111,7 @@ pub enum EnvironmentOperation {
 }
 
 /// The environment's state as the runtime reports it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EnvironmentState {
     Provisioning,
@@ -121,7 +121,7 @@ pub enum EnvironmentState {
     Absent,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct EnvironmentStatus {
     pub state: EnvironmentState,
     /// The runtime's own failure description when `state` is `failed`.
