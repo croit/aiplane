@@ -44,6 +44,26 @@ agent-environment-error-not-found = У этого агента нет среды
 agent-environment-error-conflict = У этого агента нет среды для приостановки. Сначала включите среду.
 agent-environment-error-failed = Операция со средой не удалась. Проверьте исполнитель sandbox и повторите попытку.
 
+# Вкладка «Среда» редактора личных агентов (docs/agents-environment.md).
+agents-environment-heading = Среда
+agents-environment-toggle = Постоянная среда
+agents-environment-help = Агент получает собственный постоянный компьютер: файлы, установленное программное обеспечение и запущенные процессы сохраняются между запусками. Без среды агент каждый запуск выполняется в новой песочнице.
+agents-environment-status = Состояние
+agents-environment-state-provisioning = Подготовка
+agents-environment-state-running = Выполняется
+agents-environment-state-suspended = Приостановлена
+agents-environment-state-failed = Ошибка
+agents-environment-state-deleting = Удаление
+agents-environment-state-absent = Отсутствует
+agents-environment-status-unknown = Неизвестно
+agents-environment-suspend = Приостановить сейчас
+agents-environment-delete = Удалить среду…
+agents-environment-delete-title = Удалить среду?
+agents-environment-delete-warning = Среда будет удалена безвозвратно: все файлы, установленные программы и запущенные процессы будут потеряны. Это действие необратимо.
+agents-environment-delete-confirm = Удалить среду
+agents-environment-reload = Обновить состояние среды
+agents-environment-error-load = Не удалось загрузить состояние среды. Обновите его и повторите попытку.
+
 agent-workspace-heading = Рабочая область
 agent-workspace-intro = Файлы в этой рабочей области сохраняются между запусками агента. Скачайте файлы, чтобы просмотреть их.
 agent-workspace-reload = Обновить рабочую область

@@ -17,6 +17,7 @@ agents-tab-memory = 记忆
 agents-tab-access = 工具
 agents-tab-communication = 协作
 agents-tab-workspace = 文件
+agents-tab-environment = 环境
 agents-tab-automation = 自动化
 agents-workspace-tab-help = 打开此智能体的工作区，查看和管理其文件。
 agents-workspace-open = 打开工作区

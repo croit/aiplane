@@ -1,7 +1,9 @@
 # Agent environments
 
 Status: slice 1 implemented (gateway API, migration, runner ate backend,
-`sandbox-agent serve`); not yet run against a real ate deployment.
+`sandbox-agent serve`, the Environment tab in the personal agent editor);
+not yet run against a real ate deployment. Services and publishing (slice 2)
+and MCP servers from the environment (slice 3) are pending.
 
 A personal agent can optionally own a **persistent environment**: one long-lived,
 isolated machine that keeps its whole filesystem and its running processes

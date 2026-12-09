@@ -49,6 +49,26 @@ agent-environment-error-not-found = This agent has no environment to remove.
 agent-environment-error-conflict = This agent has no environment to suspend. Turn the environment on first.
 agent-environment-error-failed = The environment operation failed. Check the sandbox runner and try again.
 
+# The Environment tab of the personal agent editor (docs/agents-environment.md).
+agents-environment-heading = Environment
+agents-environment-toggle = Persistent environment
+agents-environment-help = The agent gets one persistent machine of its own: files, installed software and running processes survive between turns. Without an environment the agent runs in a fresh sandbox each turn.
+agents-environment-status = Status
+agents-environment-state-provisioning = Provisioning
+agents-environment-state-running = Running
+agents-environment-state-suspended = Suspended
+agents-environment-state-failed = Failed
+agents-environment-state-deleting = Deleting
+agents-environment-state-absent = Absent
+agents-environment-status-unknown = Unknown
+agents-environment-suspend = Suspend now
+agents-environment-delete = Delete environment…
+agents-environment-delete-title = Delete the environment?
+agents-environment-delete-warning = The environment goes away for good: every file, installed program and running process in it is lost. This cannot be undone.
+agents-environment-delete-confirm = Delete environment
+agents-environment-reload = Reload environment
+agents-environment-error-load = The environment status could not be loaded. Reload it and try again.
+
 agent-workspace-heading = Workspace
 agent-workspace-intro = Files in this workspace persist across agent runs. Download files to inspect them.
 agent-workspace-reload = Reload workspace

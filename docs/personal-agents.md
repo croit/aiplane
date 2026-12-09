@@ -18,7 +18,9 @@ card in the agent list shows its name, the *Personal* badge, its active state
 and optional purpose description. Its editor has the tabs **Task** (see
 [personal agent profile](#personal-agent-profile)), **Tools** (access and
 approvals), **Memory**, **Activity**, **Collaboration** (communication),
-**Files** (the agent's file manager) and **Automation** (the existing agent-scoped
+**Files** (the agent's file manager), **Environment** (its persistent
+machine, shown to the owner only once the environment API reports the
+caller's permission) and **Automation** (the existing agent-scoped
 schedule and webhook pages). Tabs keep their loaded state while switching so
 unsaved access edits are preserved.
 The short description appears on the card and to other agents; it is not sent to
@@ -158,7 +160,8 @@ check every setting against the owner's grants and connector catalogue, never
 the administrator's; the save is audited with the administrator as actor. The
 editor shows such an administrator only **Task** and **Tools** with a notice
 naming the owner. Memory, activity, communication, connections, files,
-sessions and runs stay owner-only and answer `404` to everyone else. A personal
+environment, sessions and runs stay owner-only and answer `404` to everyone
+else. A personal
 agent cannot be shared ([`agents.md`](agents.md#shares)).
 
 ## Starter tools
@@ -206,18 +209,41 @@ unverified runner shows unavailability; it does not substitute scratch storage.
 
 An agent can additionally own a persistent **environment** — one long-lived
 sandbox that keeps its filesystem between turns ([agent environments](agents-environment.md)).
-The owner turns it on and off under `/api/v0/agents/{id}/environment`, and the
+The owner turns it on and off on the editor's **Environment** tab
+(see [Environment tab](#environment-tab)), served by
+`/api/v0/agents/{id}/environment` with `POST …/environment/suspend`, and the
 same flag gates running in it: turning tools on and off, running tools in it
 and reaching its files require `can_use_agent_environment` on one of the
 owner's groups *at the time of the request*, checked like every other
 permission; administrators hold it, fresh groups default to disabled. The
 runner reports whether it hosts environments, and a runner that does not hides
-the option. Enabling and deleting are recorded in the agent's activity log as
+the option; the runner's ate backend is still pending, so no deployment hosts
+environments today and the tab shows the option as unavailable. Enabling and
+deleting are recorded in the agent's activity log as
 `agent_environment_enabled` and `agent_environment_deleted`; suspending is not
 (a checkpoint changes where the actor sits, not what the owner did to the
 agent). With an environment ready, `run_in_sandbox` and the Files tab operate
 in it; without one — or once the permission is revoked — the agent keeps the
 ordinary per-turn sandbox. Deleting the agent retires the environment with it.
+
+### Environment tab
+
+The **Environment** tab of the editor loads `GET …/environment` once and keeps
+its state while switching tabs. A toggle turns the environment on (`PUT`,
+shown as provisioning while the call runs; idempotent once ready) and off
+(`DELETE`) — turning off first opens a confirm dialog warning that **all
+files, installed software and running processes in the environment are lost**.
+The status pill shows the runner's live state (`Running`, `Suspended`,
+`Provisioning`, `Failed`, `Absent`); with no live state it shows *Unknown*
+rather than inferring one, except the stored `failed` and `deleting` states,
+and the API's own error and reason texts appear below. **Suspend now**
+(`POST …/environment/suspend`) is offered only while the runtime reports
+`running`. The tab is hidden until the loaded view reports the caller's
+`permitted`, and on a runner that hosts no environments (`available: false`)
+the toggle stays disabled with the server's explanation — the runner's ate
+backend is still pending, so every current deployment shows exactly that. A
+refused call shows the envelope message in the standard error alert.
+
 The workspace API supports personal ownership. Browser logins persist in the
 Agent's server-side browser profile; a self-service browser-profile reset is not
 implemented. See the complete
