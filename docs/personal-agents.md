@@ -217,8 +217,8 @@ and reaching its files require `can_use_agent_environment` on one of the
 owner's groups *at the time of the request*, checked like every other
 permission; administrators hold it, fresh groups default to disabled. The
 runner reports whether it hosts environments, and a runner that does not hides
-the option; the runner's ate backend is still pending, so no deployment hosts
-environments today and the tab shows the option as unavailable. Enabling and
+the option (the tab then shows it as unavailable); environments need a runner
+configured for Agent Substrate ([sandbox.md](sandbox.md#agent-environments)). Enabling and
 deleting are recorded in the agent's activity log as
 `agent_environment_enabled` and `agent_environment_deleted`; suspending is not
 (a checkpoint changes where the actor sits, not what the owner did to the
