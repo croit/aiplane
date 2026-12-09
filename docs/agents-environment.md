@@ -1,6 +1,8 @@
 # Agent environments
 
-Status: design confirmed, implementation in progress (slice 1).
+Status: design confirmed, slice 1 in progress. The runner's part of it, the
+ate environment backend, is implemented
+([sandbox.md](sandbox.md#agent-environments)).
 
 A personal agent can optionally own a **persistent environment**: one long-lived,
 isolated machine that keeps its whole filesystem and its running processes
@@ -27,6 +29,20 @@ The `sandbox-runner` service is the only component that talks to ate. It runs
 inside the cluster and is reached by the gateway at the existing
 `sandbox.runner_url`. A runner without ate configuration reports
 `environment: false` on `/healthz`, and the gateway then hides the option.
+A runner with ate configuration reports the same without the existing
+`SANDBOX_WORK_ROOT`, because the owner of each environment is recorded there
+(see [Data model](#data-model)).
+
+The runner authenticates to ate with the certificate of the pod it runs in,
+over mutual TLS, and **its identity is that certificate's SPIFFE id**. The
+operator admits that SPIFFE id in two places: as an owner at ate-api, and as
+an ingress identity at the ate router. Kubernetes projects two bundles into
+the pod for this: the cluster trust bundle, which verifies ate-api and the
+router, at `/run/substrate-servicedns/trust-bundle.pem`, and the pod
+certificate with its private key at
+`/run/substrate-podidentity/credential-bundle.pem`, which the kubelet
+rotates. Details are in
+[authentication and identity](sandbox.md#authentication-and-identity).
 
 ## Shared mechanisms
 
@@ -80,6 +96,17 @@ A row means the owner turned the environment on. Whether the actor is currently
 running or suspended, and which services run, comes live from the runner;
 nothing about the environment's inside is copied into the gateway database.
 
+**Owner binding.** ate offers no place for an owner on an actor: its resources
+carry an atespace and a name, no labels or annotations. The runner therefore
+binds an environment to its owner with the rule the agent workspace already
+uses ([agents-workspace.md](agents-workspace.md)): the private record
+`agents/<agent UUID>/owner.json` under `SANDBOX_WORK_ROOT` names the owner,
+the first request claims it, and a request that names another owner is
+refused without a change. The runner compares the record before every
+environment request. Two consequences: an environment depends on the runner's
+work root, and the gateway deletes an environment before it retires the
+agent's storage, because a retired agent's requests are refused.
+
 ## Runner protocol
 
 `RunnerHealth.environment: Option<bool>` reports whether the runner can host
@@ -102,7 +129,12 @@ a podman container. The runner resumes a suspended actor first.
 
 Inside the actor `sandbox-agent serve` listens on port 80 and serves
 `POST /run`, `POST /workspace` and, in slice 2, `/services`. The ate router
-admits only the runner's identity, so nothing else reaches it.
+admits only the runner's identity, the SPIFFE id of its pod certificate, so
+nothing else reaches it.
+
+The runner's implementation of this protocol — its routes and errors, the
+resources it creates on ate and the states it reports — is in
+[sandbox.md](sandbox.md#agent-environments).
 
 ## Network
 

@@ -445,7 +445,7 @@ every scoped execution and workspace management request, including cleanup.
 The runner reports independently verified storage and its egress capability:
 
 ```json
-{"status": "ok", "egress": true, "workspace": true}
+{"status": "ok", "egress": true, "workspace": true, "environment": false}
 ```
 
 and that answer decides what the model is offered:
@@ -457,6 +457,9 @@ and that answer decides what the model is offered:
   the rule in [`tools-inventory.md`](tools-inventory.md).)
 - **`egress: true`** → both tools register, and `network` appears as an option
   on `run_in_sandbox`.
+- **`environment: false`** → the runner hosts no agent environments, the
+  gateway hides the option, and the runner answers a request that asks for one
+  with `503` (see [Agent environments](#agent-environments)).
 - **No answer** (runner down at boot, or older than this field) → treated as
   *available*. Withdrawing a capability needs positive evidence; an unreachable
   runner breaks every sandbox tool anyway, so hiding a subset would turn a
@@ -533,7 +536,8 @@ against `SANDBOX_MAX_LEASES`).
 
 | Path | What |
 |---|---|
-| `crates/sandbox-runner/` | The runner service (warm pool, podman + OCI-runtime orchestration, `/run` API). |
+| `crates/sandbox-runner/` | The runner service (warm pool, podman + OCI-runtime orchestration, `/run` API, the ate backend of [agent environments](#agent-environments)). |
+| `crates/sandbox-runner/proto/ateapi.proto` | The part of ate's control API the runner calls, vendored from upstream. |
 | `crates/aiplane-runtime/src/server/tools/sandbox/` | AIplane sandbox tools. |
 | `crates/shared/src/sandbox.rs` | The runner↔gateway wire contract. |
 | `sandbox-image/` | The gold workload image (`Containerfile` + `sandbox-agent`). |
@@ -810,6 +814,186 @@ SANDBOX_RUNTIME=crun SANDBOX_IMAGE=aiplane-sandbox:dev \
 plumbing but is **not** an isolation boundary. Validate real gVisor isolation
 on a Linux host (`llm01`), not on the Mac.
 
+## Agent environments
+
+A personal agent can own a **persistent environment**: one long-lived machine
+that keeps its filesystem and its running processes between turns, instead of
+a fresh sandbox per turn ([agents-environment.md](agents-environment.md)).
+The runner hosts these on [Agent Substrate](https://ate.dev) (ate): one ate
+*actor* per agent, with the agent's files on the actor's durable `/workspace`
+and its egress fixed by one policy. The gateway side of the feature and the
+agent program inside the image are separate changes; this page documents the
+runner's part.
+
+### Configuration
+
+Environments are off unless the runner is started with **all nine** of these
+variables. With none of them the runner starts and reports
+`environment: false` on `/healthz`. With some of them it refuses to start and
+names the missing ones, as it does for a value that does not parse.
+
+| Variable | Meaning |
+|---|---|
+| `ATE_API_URL` | Base URL of ate's control API (gRPC). Must be `https://`, for example `https://api.ate-system.svc:443`. |
+| `ATE_CA_FILE` | PEM trust bundle that the serving certificates of ate-api and of the ate router are verified against: the `clusterTrustBundle` of the signer `servicedns.podcert.ate.dev/identity`, projected into the pod at `/run/substrate-servicedns/trust-bundle.pem`. |
+| `ATE_CLIENT_CREDENTIAL_FILE` | One PEM file with the pod's private key and certificate chain, with which the runner authenticates to ate: the `podCertificate` of the signer `podidentity.podcert.ate.dev/identity`, projected into the pod at `/run/substrate-podidentity/credential-bundle.pem`. It must hold an ECDSA P-256 key. Its private key never reaches a log or an error; only its path does. |
+| `ATE_ROUTER_URL` | Base URL through which the runner reaches an environment's agent program. `http://` or `https://`, for example `https://atenet-router.ate-system.svc:443`. |
+| `ATE_ATESPACE` | The atespace the runner creates its actor template and its actors in: a DNS label. |
+| `ATE_ENVIRONMENT_IMAGE` | The image an environment runs, pinned by digest: `name@sha256:<64 lowercase hex digits>`. |
+| `ATE_WORKER_SELECTOR` | One Kubernetes label, `key=value`, that selects the ate worker pool environments run on. The key may carry a DNS prefix. |
+| `ATE_ENVIRONMENT_CPU_MILLICORES` | CPU of one environment, in millicores (1000 is one core). At least 1. |
+| `ATE_ENVIRONMENT_MEMORY_BYTES` | Memory of one environment, in bytes. At least 1. |
+
+### Authentication and identity
+
+The runner's connections to ate-api and to the router share one TLS
+configuration. Its provider is aws-lc-rs, which offers the post-quantum
+hybrid key exchange X25519MLKEM768 first. It trusts nothing but
+`ATE_CA_FILE`, and it authenticates with the pod certificate in
+`ATE_CLIENT_CREDENTIAL_FILE`, over mutual TLS.
+
+**The runner's identity is the SPIFFE id of that pod certificate**, the first
+`spiffe://` URI among its subject alternative names. The runner logs it once
+at startup. The operator admits that SPIFFE id as an owner at ate-api and as
+an ingress identity at the ate router; without both, its connections are
+refused.
+
+The kubelet rotates the pod certificate by replacing the bundle, so the
+runner does not keep the certificate it read at startup: every connection
+presents the certificate on disk at that moment. It reads the bundle again
+whenever the file's modification time **or** its length changed, and it
+resumes no TLS session, because a resumed session keeps the authentication
+of the handshake that established it. Two signals, because each alone misses
+a case: a file system may stamp two writes with the same modification time,
+and a new certificate may have the same length as the old one. A change that
+keeps both is noticed at the next one.
+
+A bundle that cannot be used stops the runner at startup with an error that
+names `ATE_CLIENT_CREDENTIAL_FILE`: one without a private key, with a key
+that is not ECDSA P-256, with a certificate the key does not belong to, or
+without a SPIFFE id. A bundle that becomes unreadable after a good one was
+read is logged, and the certificate read last stays in use.
+
+Environments also need the existing `SANDBOX_WORK_ROOT`, because the owner of
+an environment is recorded there (see [Owner record](#owner-record)). With the
+`ATE_*` variables set and no work root, the runner starts, logs the reason,
+reports `environment: false` and answers every environment request with `503`
+naming `SANDBOX_WORK_ROOT`. Unlike persistent storage, environments do not
+need rootful Linux or the storage readiness probe: they use the root for one
+small file per agent, never for a mount. The root must still be private to the
+runner's user, as it must be for persistent storage.
+
+### Routes
+
+| Route | Effect |
+|---|---|
+| `POST /environment` | Body: `EnvironmentRequest { workspace: { owner_user_id, agent_id }, operation }`. Answers `EnvironmentStatus { state, error? }`. |
+| `POST /run` with `workspace.environment: true` | The request's bytes are forwarded to the agent program's `/run`; its status, content type and body are the answer. |
+| `POST /workspace` with `environment: true` | The operation alone is forwarded to the agent program's `/workspace`; its status, content type and body are the answer. |
+
+The operations of `POST /environment`:
+
+| Operation | Effect |
+|---|---|
+| `ensure` | Creates the actor and its egress policy if absent, then resumes the actor until it runs. Calling it again keeps what exists. |
+| `status` | The actor's state; `absent` when the actor does not exist. |
+| `suspend` | Checkpoints the actor now. |
+| `delete` | Deletes the egress policy and the actor. An absent environment is deleted successfully. |
+
+`ensure` does not recreate a crashed environment: it reports the crash, with
+ate's reason, so nothing is lost without the owner asking. Delete the
+environment and ensure it again to start over.
+
+An environment's agent id must be the agent's canonical lowercase UUID; the
+runner derives the actor name `env-<agent UUID>` from it and answers `400`
+otherwise. A run is forwarded with the bytes the gateway sent, and the runner
+waits for the answer for the run's own timeout plus 15 seconds; a workspace
+operation gets 30 seconds. At most 96 MiB of an answer is read.
+
+`retire` is refused (`400`) for an environment: retiring an agent's storage is
+a storage operation of the runner and is sent with `environment` unset.
+
+Every route answers `503` with the error envelope `{"error": "…"}` when the
+runner hosts no environments, and the message says what to set.
+
+### Errors
+
+| Status | When |
+|---|---|
+| `400` | The agent id is not a canonical UUID, or the request is malformed. |
+| `404` | The environment does not exist: a run, a file request or `suspend` for an agent whose environment was never ensured, or is deleted. |
+| `409` | The owner named in the request is not the owner on record. Nothing is changed. |
+| `410` | The agent's storage was retired. Delete the environment *before* retiring the storage. |
+| `502` | ate, the ate router or the agent program failed, refused the call, refused the runner's certificate or answered with an error status. |
+| `503` | The runner hosts no environments, or a resumed environment did not run within 60 checks a second apart. |
+
+### What ate is told
+
+The runner keeps its resources in the atespace `ATE_ATESPACE`:
+
+- **One actor template per image**, named `env-` and the first 16 digits of
+  the image digest (a Kubernetes short name), created on first use: the
+  container `sandbox-agent` runs `/usr/local/bin/sandbox-agent serve --port 80`,
+  is woken when `GET /healthz` on port 80 answers (30 seconds to do so), and
+  mounts the durable volume `workspace` at `/workspace`. Snapshots keep memory.
+  The actor's compute size is `ATE_ENVIRONMENT_CPU_MILLICORES` and
+  `ATE_ENVIRONMENT_MEMORY_BYTES`; its worker selector is
+  `ATE_WORKER_SELECTOR`.
+- **One actor per agent**, `env-<agent UUID>`, created from that template.
+- **One egress policy per actor**, named `default`: TLS to every host on port
+  443, passed through unread so the environment keeps its own certificate
+  trust, and cleartext HTTP on port 80. ate supports no other protocol: git
+  over SSH does not work, git over HTTPS does.
+
+ate templates are immutable. `ensure` therefore compares an existing template
+with the variables that set it and fails, naming the variable, when
+`ATE_ENVIRONMENT_IMAGE`, `ATE_WORKER_SELECTOR`,
+`ATE_ENVIRONMENT_CPU_MILLICORES` or `ATE_ENVIRONMENT_MEMORY_BYTES` changed
+for an atespace that already has the template. To change them, use an atespace
+without that template; existing environments keep theirs.
+
+An ate actor state reaches the gateway as one environment state:
+
+| ate actor state | Environment state |
+|---|---|
+| `RUNNING` | `running` |
+| `SUSPENDED` | `suspended` |
+| `CRASHED` | `failed`, with ate's reason as the error |
+| `RESUMING`, `SUSPENDING`, `REVERTING` | `provisioning` |
+| `UNSPECIFIED`, `DELETING`, an unknown state number | `provisioning` |
+
+### Owner record
+
+Where the owner lives is a deviation. ate's resources carry no labels or
+annotations, only an atespace, a name and server-managed fields, so the owner
+of an environment cannot be stored on the actor or on the template. The runner
+instead records the owner in its **own private work root**, with the rule the
+agent workspace already uses
+([agents-workspace.md](agents-workspace.md)): `agents/<agent UUID>/owner.json`
+under `SANDBOX_WORK_ROOT`. The first request claims an empty record; a request
+that names another owner is refused with `409` and changes nothing. Every
+environment request compares the owner before it asks ate for anything. The
+`files` directory beside the record is not created for an environment and is
+not mounted into one.
+
+### Not in this increment
+
+- **Published services** (`start_service`, the gateway proxy) are the second
+  slice.
+- **The gateway side**: `agent_environments`, the permission, the editor, and
+  the forwarding in the sandbox tools.
+- **A changed image for existing environments**: see the template rule above.
+- **Not verified against a real ate.** The runner was built against the
+  published control API and tested against a stand-in that speaks the same
+  gRPC over TLS with certificates from a throwaway authority. Still to
+  confirm on a cluster: that ate-api admits the runner's SPIFFE id as an owner
+  and that the router admits it for ingress; that the router routes on the
+  `ate-target-actor: <atespace>/<actor>` header as the design states; what
+  state a just-created actor reports; whether an actor can be created while
+  the template's golden snapshot is still being built (the runner leaves
+  golden snapshots at ate's default); and how long a first resume takes while
+  the image is pulled.
+
 ## Configuration reference
 
 Everything is tunable; nothing is hardcoded.
@@ -844,6 +1028,9 @@ tools AIplane offers at all — see
 (default 600 — idle-lease reap TTL; keep it above `SANDBOX_MAX_TIMEOUT_SECS`),
 `SANDBOX_MAX_LEASES` (default 6 — cap on simultaneously kept-alive containers;
 see [Per-turn container reuse](#per-turn-container-reuse)).
+
+**Agent environments** — the nine `ATE_*` variables, all or none, plus the
+existing `SANDBOX_WORK_ROOT`: see [Agent environments](#agent-environments).
 
 > **Sizing for large-file work (video, big datasets):** without
 > `SANDBOX_WORK_ROOT`, `/work` and `/tmp` are RAM-backed tmpfs charged to the

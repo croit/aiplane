@@ -1365,28 +1365,9 @@ mod podman_args_tests {
     use super::*;
 
     fn cfg() -> Arc<Config> {
-        Arc::new(Config {
-            bind: "127.0.0.1:9000".into(),
-            image: "img".into(),
-            runtime: "runsc".into(),
-            podman: "podman".into(),
-            pool_size: 3,
-            max_concurrent: 6,
-            image_check_secs: 0,
-            default_timeout_secs: 60,
-            max_timeout_secs: 300,
-            memory: "1024m".into(),
-            cpus: "2".into(),
-            pids_limit: 256,
-            work_size: "512m".into(),
-            tmp_size: "512m".into(),
-            work_root: None,
-            max_output_bytes: 131_072,
-            egress_network: String::new(),
-            egress_proxy: String::new(),
-            lease_ttl_secs: 600,
-            max_leases: 6,
-        })
+        let mut config = Config::for_test();
+        config.image_check_secs = 0;
+        Arc::new(config)
     }
 
     fn has_pair(args: &[String], flag: &str, val: &str) -> bool {

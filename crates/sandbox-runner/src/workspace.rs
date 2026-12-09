@@ -69,32 +69,8 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn open(work_root: &Path, identity: &OwnedAgentWorkspace) -> Result<Self, WorkspaceError> {
-        validate_identity(identity)?;
-        let work_root = if work_root.is_absolute() {
-            work_root.to_path_buf()
-        } else {
-            std::env::current_dir()?.join(work_root)
-        };
-        let root = open_root(&work_root)?;
-        require_private(&root)?;
-        check_not_retired(&root, identity)?;
-        let owned_agents = directory(&root, "agents", true)?;
-        require_private(&owned_agents)?;
-        let owned_agent = directory(&owned_agents, &identity.agent_id, true)?;
-        require_private(&owned_agent)?;
-        match open_regular(&owned_agent, "owner.json") {
-            Ok(manifest) => {
-                drop(manifest);
-                check_manifest(&owned_agent, identity)?;
-            }
-            Err(WorkspaceError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-                if unclaimed_nonempty(&owned_agent)? {
-                    return Err(WorkspaceError::OwnerMismatch);
-                }
-                publish_manifest(&owned_agent, identity)?;
-            }
-            Err(error) => return Err(error),
-        }
+        let (work_root, owned_agent) = open_agent_dir(work_root, identity)?;
+        claim_owner(&owned_agent, identity)?;
         let files_path = work_root
             .join("agents")
             .join(&identity.agent_id)
@@ -131,19 +107,7 @@ impl Workspace {
         require_private(&retired)?;
         let owned_agent = directory(&retired, &identity.agent_id, true)?;
         require_private(&owned_agent)?;
-        match open_regular(&owned_agent, "owner.json") {
-            Ok(manifest) => {
-                drop(manifest);
-                check_manifest(&owned_agent, identity)?;
-            }
-            Err(WorkspaceError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-                if unclaimed_nonempty(&owned_agent)? {
-                    return Err(WorkspaceError::OwnerMismatch);
-                }
-                publish_manifest(&owned_agent, identity)?;
-            }
-            Err(error) => return Err(error),
-        }
+        claim_owner(&owned_agent, identity)?;
         owned_agent.sync_all()?;
         retired.sync_all()?;
         root.sync_all()?;
@@ -425,6 +389,40 @@ impl Workspace {
     }
 }
 
+/// Binds `identity` to the agent's private owner record under `work_root`,
+/// without opening the agent's files.
+///
+/// For storage that does not mount `files`, such as an agent environment on
+/// ate, so that it follows the rule of [`Workspace::open`]: the first caller
+/// claims an empty record, another owner is a mismatch, and nothing is
+/// replaced.
+pub fn bind_owner(work_root: &Path, identity: &OwnedAgentWorkspace) -> Result<(), WorkspaceError> {
+    let (_, owned_agent) = open_agent_dir(work_root, identity)?;
+    claim_owner(&owned_agent, identity)
+}
+
+/// Opens the agent's private directory, creating `agents/<id>` on the way,
+/// and refuses a retired agent. Also returns the absolute work root.
+fn open_agent_dir(
+    work_root: &Path,
+    identity: &OwnedAgentWorkspace,
+) -> Result<(PathBuf, File), WorkspaceError> {
+    validate_identity(identity)?;
+    let work_root = if work_root.is_absolute() {
+        work_root.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(work_root)
+    };
+    let root = open_root(&work_root)?;
+    require_private(&root)?;
+    check_not_retired(&root, identity)?;
+    let owned_agents = directory(&root, "agents", true)?;
+    require_private(&owned_agents)?;
+    let owned_agent = directory(&owned_agents, &identity.agent_id, true)?;
+    require_private(&owned_agent)?;
+    Ok((work_root, owned_agent))
+}
+
 pub struct WorkspaceProbe {
     files: File,
     probe: File,
@@ -606,7 +604,9 @@ fn unlink(parent: &File, name: &str, directory: bool) -> Result<(), WorkspaceErr
 
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
-fn validate_identity(identity: &OwnedAgentWorkspace) -> Result<(), WorkspaceError> {
+/// Whether the agent id is a canonical lowercase UUID and the owner is set.
+/// The agent id becomes a directory name and an actor name.
+pub(crate) fn validate_identity(identity: &OwnedAgentWorkspace) -> Result<(), WorkspaceError> {
     let uuid = identity.agent_id.as_bytes();
     if identity.owner_user_id.is_empty()
         || uuid.len() != 36
@@ -884,6 +884,24 @@ fn check_manifest(directory: &File, identity: &OwnedAgentWorkspace) -> Result<()
         return Err(WorkspaceError::OwnerMismatch);
     }
     Ok(())
+}
+
+/// Checks the owner manifest of an agent directory, or publishes `identity`
+/// when the directory is still empty.
+fn claim_owner(owned_agent: &File, identity: &OwnedAgentWorkspace) -> Result<(), WorkspaceError> {
+    match open_regular(owned_agent, "owner.json") {
+        Ok(manifest) => {
+            drop(manifest);
+            check_manifest(owned_agent, identity)
+        }
+        Err(WorkspaceError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+            if unclaimed_nonempty(owned_agent)? {
+                return Err(WorkspaceError::OwnerMismatch);
+            }
+            publish_manifest(owned_agent, identity)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn check_not_retired(root: &File, identity: &OwnedAgentWorkspace) -> Result<(), WorkspaceError> {
@@ -1184,6 +1202,55 @@ mod tests {
             fs::read(fixture.agent_root().join("owner.json")).unwrap(),
             b"{malformed"
         );
+    }
+
+    #[test]
+    fn bind_owner_claims_an_owner_without_opening_files_and_never_replaces_it() {
+        let fixture = Fixture::new();
+        let identity = fixture.identity();
+        bind_owner(&fixture.0, &identity).unwrap();
+        let manifest = fixture.agent_root().join("owner.json");
+        let saved: OwnedAgentWorkspace =
+            serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+        assert_eq!(saved, identity);
+        assert_eq!(
+            names(&fs::File::open(fixture.agent_root()).unwrap(), 2)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            fs::metadata(&manifest).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let original = fs::read(&manifest).unwrap();
+        let mut foreign = identity.clone();
+        foreign.owner_user_id = "another-owner".into();
+        assert!(matches!(
+            bind_owner(&fixture.0, &foreign),
+            Err(WorkspaceError::OwnerMismatch)
+        ));
+        assert_eq!(fs::read(&manifest).unwrap(), original);
+        fs::write(&manifest, b"{malformed").unwrap();
+        assert!(bind_owner(&fixture.0, &identity).is_err());
+        assert_eq!(fs::read(&manifest).unwrap(), b"{malformed");
+    }
+
+    #[test]
+    fn bind_owner_refuses_an_unclaimed_directory_with_files_and_a_retired_agent() {
+        let fixture = Fixture::new();
+        fs::create_dir_all(fixture.agent_root().join("files")).unwrap();
+        assert!(bind_owner(&fixture.0, &fixture.identity()).is_err());
+        assert!(!fixture.agent_root().join("owner.json").exists());
+
+        let fixture = Fixture::new();
+        let identity = fixture.identity();
+        bind_owner(&fixture.0, &identity).unwrap();
+        Workspace::seal_retirement(&fixture.0, &identity).unwrap();
+        assert!(matches!(
+            bind_owner(&fixture.0, &identity),
+            Err(WorkspaceError::Retired)
+        ));
     }
 
     #[test]

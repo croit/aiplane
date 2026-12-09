@@ -627,6 +627,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bit-vec"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b71798fca2c1fe1086445a7258a4bc81e6e49dcd24c8d0dd9a1e57395b603f51"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4085,8 +4094,10 @@ version = "0.3.0-rc1"
 source = "git+https://github.com/plabayo/rama?rev=5ba0ada6b89defec9eb8cbdc645b4080c950651e#5ba0ada6b89defec9eb8cbdc645b4080c950651e"
 dependencies = [
  "ahash",
+ "base64 0.22.1",
  "pin-project-lite",
  "rama-core",
+ "rama-crypto",
  "rama-dns",
  "rama-fastcgi",
  "rama-grpc",
@@ -4103,6 +4114,7 @@ dependencies = [
  "rama-utils",
  "rama-ws",
  "rustversion",
+ "serde",
  "time",
  "tokio",
  "tokio-util",
@@ -4662,6 +4674,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9d9575f44c8cf85bc843ad666dcdf20d05a7753772bef56eb2a5140282b32150"
 
 [[package]]
+name = "rcgen"
+version = "0.14.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "583c44c2a24fa99b42f798a62fb22a13ec819d1d381d58a424453ebfda8e724e"
+dependencies = [
+ "aws-lc-rs",
+ "pem",
+ "rustls-pki-types",
+ "time",
+ "x509-parser",
+ "yasna",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5091,6 +5117,8 @@ dependencies = [
  "clap",
  "libc",
  "rama",
+ "rcgen",
+ "rustls",
  "serde",
  "serde_json",
  "shared",
@@ -5098,6 +5126,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "wiremock",
 ]
 
 [[package]]
@@ -7263,6 +7292,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d43b0f71ce057da06bc0851b23ee24f3f86190b07203dd8f567d0b706a185202"
 dependencies = [
  "asn1-rs",
+ "aws-lc-rs",
  "data-encoding",
  "der-parser",
  "lazy_static",
@@ -7285,6 +7315,7 @@ version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b5f6765e852b9b4dc8e2a76843e4d64d1cea8e79bcde0b6901aea8e7c7f08282"
 dependencies = [
+ "bit-vec",
  "time",
 ]
 

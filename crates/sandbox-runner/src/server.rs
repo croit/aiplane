@@ -2,12 +2,17 @@
 // Copyright (C) 2026 croit GmbH
 
 //! HTTP surface of the runner, built on the same rama stack as the
-//! gateway. Three routes:
+//! gateway. The routes:
 //!   - `GET    /healthz`        — liveness/readiness for the Quadlet + gateway.
 //!   - `POST   /run`            — execute one [`RunRequest`], return a [`RunResponse`].
 //!     The body is read up to [`MAX_RUN_REQUEST_BYTES`] and refused with
 //!     `413` past it, so not even the gateway can make the runner buffer
-//!     without bound.
+//!     without bound. A request scoped to an agent environment is forwarded
+//!     to the environment instead.
+//!   - `POST   /workspace`      — the files of an agent's persistent storage;
+//!     forwarded to the environment for a request that asks for one.
+//!   - `POST   /environment`    — create, inspect, checkpoint or delete an
+//!     agent's environment.
 //!   - `DELETE /container/{id}` — release a kept-alive (leased) container.
 //!
 //! There is no auth here by design: the runner must be reachable **only**
@@ -16,6 +21,7 @@
 //! service. The deployment (Quadlet network + firewall) is the boundary.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use rama::futures::StreamExt;
 use rama::http::layer::error_handling::ErrorHandlerLayer;
@@ -23,23 +29,40 @@ use rama::http::server::HttpServer;
 use rama::http::service::web::Router;
 use rama::http::service::web::extract::{Path, State};
 use rama::http::service::web::response::{IntoResponse, Json};
-use rama::http::{Request, Response, StatusCode, header};
+use rama::http::{Body, Request, Response, StatusCode, header};
 use rama::layer::{ArcLayer, Layer};
 use rama::net::address::SocketAddress;
 use shared::sandbox::{
-    BrowserControlRequest, MAX_RUN_REQUEST_BYTES, RunError, RunRequest, RunnerHealth,
-    STAGE_TOTAL_MAX_BYTES, WorkspaceOperation, WorkspaceRequest,
+    BrowserControlRequest, EnvironmentRequest, MAX_RUN_REQUEST_BYTES, OwnedAgentWorkspace,
+    RunError, RunRequest, RunnerHealth, STAGE_TOTAL_MAX_BYTES, WorkspaceOperation,
+    WorkspaceRequest,
 };
 
+use crate::environment::{EnvironmentError, EnvironmentRuntime, Environments, ForwardedRequest};
 use crate::pool::{Pool, RunnerError};
+use crate::workspace::WorkspaceError;
 
+#[cfg(test)]
+mod environment_tests;
 #[cfg(test)]
 mod workspace_tests;
 
+/// The largest `POST /environment` body the runner reads. The request names
+/// an agent and an operation; anything larger is not one.
+const MAX_ENVIRONMENT_REQUEST_BYTES: usize = 8 * 1024;
+
+/// Time an environment's agent program has to answer a workspace operation.
+const WORKSPACE_FORWARD_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Time added to a run's own wall-clock budget before the runner stops
+/// waiting for the environment that executes it.
+const RUN_FORWARD_MARGIN: Duration = Duration::from_secs(15);
+
 /// Shared handler state. The pool already carries its own `Arc<Config>`,
-/// so the handlers only need the pool.
+/// so the handlers only need the pool, beside the agent environments.
 pub struct RunnerState {
     pub pool: Arc<Pool>,
+    pub environments: Environments,
 }
 
 pub fn router(state: Arc<RunnerState>) -> Router<Arc<RunnerState>> {
@@ -51,6 +74,7 @@ pub fn router(state: Arc<RunnerState>) -> Router<Arc<RunnerState>> {
         .with_get("/healthz", healthz)
         .with_post("/run", run)
         .with_post("/workspace", workspace)
+        .with_post("/environment", environment)
         .with_post("/browser/control", browser_control)
         .with_delete("/container/{id}", release_container)
 }
@@ -61,7 +85,7 @@ async fn healthz(State(state): State<Arc<RunnerState>>) -> Json<RunnerHealth> {
         status: "ok".into(),
         egress: Some(state.pool.config().egress_available()),
         workspace: Some(state.pool.workspace_available()),
-        environment: Some(false),
+        environment: Some(state.environments.available()),
     })
 }
 
@@ -85,7 +109,9 @@ async fn release_container(
     }
 }
 
-/// POST /run — decode the request, execute it, return the result.
+/// POST /run — decode the request, execute it, return the result. A request
+/// scoped to an agent environment is forwarded to the environment's agent
+/// program with the bytes the gateway sent.
 async fn run(State(state): State<Arc<RunnerState>>, req: Request) -> Response {
     let bytes = match read_capped(req, MAX_RUN_REQUEST_BYTES).await {
         Ok(b) => b,
@@ -100,6 +126,15 @@ async fn run(State(state): State<Arc<RunnerState>>, req: Request) -> Response {
             );
         }
     };
+    if let Some(scope) = request.workspace.as_ref().filter(|scope| scope.environment) {
+        let runtime = match runtime(&state) {
+            Ok(runtime) => runtime,
+            Err(refusal) => return refusal,
+        };
+        let timeout =
+            state.pool.config().effective_timeout(request.timeout_secs) + RUN_FORWARD_MARGIN;
+        return forward_to(runtime, &scope.workspace, "/run", bytes, timeout).await;
+    }
 
     match state.pool.run(&request).await {
         Ok(resp) => json_ok(&resp),
@@ -121,6 +156,35 @@ async fn workspace(State(state): State<Arc<RunnerState>>, req: Request) -> Respo
             );
         }
     };
+    if request.environment {
+        let runtime = match runtime(&state) {
+            Ok(runtime) => runtime,
+            Err(refusal) => return refusal,
+        };
+        if matches!(request.operation, WorkspaceOperation::Retire) {
+            return err(
+                StatusCode::BAD_REQUEST,
+                "Retiring an agent's storage is a storage operation of the runner; send it for the runner's storage, not for an environment.",
+            );
+        }
+        // The agent program serves the operation itself; the identity stays here.
+        return match serde_json::to_vec(&request.operation) {
+            Ok(operation) => {
+                forward_to(
+                    runtime,
+                    &request.workspace,
+                    "/workspace",
+                    operation,
+                    WORKSPACE_FORWARD_TIMEOUT,
+                )
+                .await
+            }
+            Err(e) => err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("serialising the workspace operation: {e}"),
+            ),
+        };
+    }
     if matches!(request.operation, WorkspaceOperation::Retire) {
         return match state.pool.retire_workspace(&request.workspace).await {
             Ok(true) => (StatusCode::NO_CONTENT, ()).into_response(),
@@ -194,6 +258,96 @@ async fn workspace(State(state): State<Arc<RunnerState>>, req: Request) -> Respo
             "The workspace operation could not finish. Retry after checking runner storage.",
         ),
     }
+}
+
+/// POST /environment — one lifecycle operation on an agent's environment.
+async fn environment(State(state): State<Arc<RunnerState>>, req: Request) -> Response {
+    let bytes = match read_capped(req, MAX_ENVIRONMENT_REQUEST_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(refusal) => return refusal,
+    };
+    let request: EnvironmentRequest = match serde_json::from_slice(&bytes) {
+        Ok(request) => request,
+        Err(_) => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                "The environment request is invalid. Supply the trusted agent identity and a supported operation.",
+            );
+        }
+    };
+    let runtime = match runtime(&state) {
+        Ok(runtime) => runtime,
+        Err(refusal) => return refusal,
+    };
+    match runtime.operate(&request.workspace, request.operation).await {
+        Ok(status) => json_ok(&status),
+        Err(error) => environment_failure(error),
+    }
+}
+
+/// The runner's environment runtime, or the `503` for a runner that hosts
+/// none: the answer to any request that asks for an environment.
+fn runtime(state: &Arc<RunnerState>) -> Result<&Arc<dyn EnvironmentRuntime>, Response> {
+    match &state.environments {
+        Environments::Available(runtime) => Ok(runtime),
+        Environments::Unavailable(reason) => Err(err(StatusCode::SERVICE_UNAVAILABLE, reason)),
+    }
+}
+
+/// Sends one request for an agent environment to its agent program and passes
+/// the answer on: status, content type and body.
+async fn forward_to(
+    runtime: &Arc<dyn EnvironmentRuntime>,
+    agent: &OwnedAgentWorkspace,
+    path: &'static str,
+    body: Vec<u8>,
+    timeout: Duration,
+) -> Response {
+    match runtime
+        .forward(
+            agent,
+            ForwardedRequest {
+                path,
+                body,
+                timeout,
+            },
+        )
+        .await
+    {
+        Ok(answer) => {
+            let mut response = Response::new(Body::from(answer.body));
+            *response.status_mut() = answer.status;
+            if let Some(content_type) = answer.content_type {
+                response
+                    .headers_mut()
+                    .insert(header::CONTENT_TYPE, content_type);
+            }
+            response
+        }
+        Err(error) => environment_failure(error),
+    }
+}
+
+/// An environment failure in the error envelope, with the status the gateway
+/// can act on: the request was wrong, conflicts with the owner, names
+/// something absent, or the environment and what surrounds it failed.
+fn environment_failure(error: EnvironmentError) -> Response {
+    let status = match &error {
+        EnvironmentError::InvalidIdentity => StatusCode::BAD_REQUEST,
+        EnvironmentError::Owner(WorkspaceError::OwnerMismatch) => StatusCode::CONFLICT,
+        EnvironmentError::Owner(WorkspaceError::Retired) => StatusCode::GONE,
+        EnvironmentError::Owner(_) => StatusCode::SERVICE_UNAVAILABLE,
+        EnvironmentError::NotFound => StatusCode::NOT_FOUND,
+        EnvironmentError::NotRunning(_) => StatusCode::SERVICE_UNAVAILABLE,
+        EnvironmentError::Crashed(_)
+        | EnvironmentError::Upstream(..)
+        | EnvironmentError::Backend(_) => StatusCode::BAD_GATEWAY,
+    };
+    let message = error.describe();
+    if status.is_server_error() {
+        tracing::warn!(error = %message, "agent environment request failed");
+    }
+    err(status, &message)
 }
 
 async fn browser_control(State(state): State<Arc<RunnerState>>, req: Request) -> Response {
@@ -271,38 +425,57 @@ fn runner_failure(error: RunnerError) -> Response {
 /// total passes it otherwise. The runner sits outside the crate stack, so it
 /// cannot use `session_core::chrome::read_body_capped`.
 async fn read_capped(req: Request, max: usize) -> Result<Vec<u8>, Response> {
-    let too_large = || {
-        err(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            &format!(
-                "the request body is larger than {max} bytes, the runner's limit; stage fewer \
-                 or smaller files"
-            ),
-        )
-    };
     let declared = req
         .headers()
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok());
-    if declared.is_some_and(|len| len > max as u64) {
-        return Err(too_large());
-    }
-    let mut body = Vec::new();
-    let mut chunks = req.into_body().into_data_stream();
-    while let Some(chunk) = chunks.next().await {
-        let chunk = chunk.map_err(|e| {
-            err(
+    read_body_capped(req.into_body(), declared, max)
+        .await
+        .map_err(|limit| match limit {
+            BodyLimit::TooLarge => err(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                &format!(
+                    "the request body is larger than {max} bytes, the runner's limit; stage fewer \
+                     or smaller files"
+                ),
+            ),
+            BodyLimit::Failed(error) => err(
                 StatusCode::BAD_REQUEST,
-                &format!("reading request body: {e}"),
-            )
-        })?;
-        if body.len() + chunk.len() > max {
-            return Err(too_large());
-        }
-        body.extend_from_slice(&chunk);
+                &format!("reading request body: {error}"),
+            ),
+        })
+}
+
+/// Why a body was not read up to its limit.
+#[derive(Debug)]
+pub(crate) enum BodyLimit {
+    TooLarge,
+    /// The stream failed; the text is the stream's own error.
+    Failed(String),
+}
+
+/// The bytes of `body`, read up to `max`: a declared length over `max` is
+/// refused before anything is read, and a stream the moment its running total
+/// passes it.
+pub(crate) async fn read_body_capped(
+    body: Body,
+    declared: Option<u64>,
+    max: usize,
+) -> Result<Vec<u8>, BodyLimit> {
+    if declared.is_some_and(|len| len > max as u64) {
+        return Err(BodyLimit::TooLarge);
     }
-    Ok(body)
+    let mut bytes = Vec::new();
+    let mut chunks = body.into_data_stream();
+    while let Some(chunk) = chunks.next().await {
+        let chunk = chunk.map_err(|error| BodyLimit::Failed(error.to_string()))?;
+        if bytes.len() + chunk.len() > max {
+            return Err(BodyLimit::TooLarge);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 
 fn json_ok<T: serde::Serialize>(value: &T) -> Response {
@@ -360,7 +533,10 @@ mod tests {
             Arc::new(FakeBackend::default()),
             Arc::new(Config::for_test()),
         );
-        Arc::new(RunnerState { pool })
+        Arc::new(RunnerState {
+            pool,
+            environments: Environments::unavailable(),
+        })
     }
 
     #[tokio::test]
@@ -391,7 +567,10 @@ mod tests {
         let mut request = crate::backend::fake::req();
         request.keep_alive = true;
         let id = pool.run(&request).await.unwrap().container_id.unwrap();
-        let app = service(Arc::new(RunnerState { pool }));
+        let app = service(Arc::new(RunnerState {
+            pool,
+            environments: Environments::unavailable(),
+        }));
         backend
             .fail_destroy
             .store(true, std::sync::atomic::Ordering::SeqCst);
