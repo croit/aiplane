@@ -7,8 +7,7 @@ import {
 	environmentDiagnostics,
 	environmentStatus,
 	environmentTabVisible,
-	environmentToggleDisabled,
-	environmentToggleIntent,
+	environmentCanEnable,
 	type AgentEnvironmentView
 } from './agent-environment.ts';
 import { ApiError } from './api.ts';
@@ -55,14 +54,14 @@ test('the status label follows the runtime state and never invents one', () => {
 	assert.deepEqual(environmentStatus({ ...enabled, runtime: { state: 'running' } }, 'suspend'), { key: 'agents-environment-state-running', tone: 'ok' });
 });
 
-test('the toggle is inert without runner support or while busy; without the permission only an existing environment can be acted on', () => {
-	assert.equal(environmentToggleDisabled({ ...base }), false);
-	assert.equal(environmentToggleDisabled({ ...base, available: false }), true);
-	assert.equal(environmentToggleDisabled({ ...base, permitted: false }), true);
-	assert.equal(environmentToggleDisabled({ ...base, permitted: false, enabled: true }), false);
-	assert.equal(environmentToggleDisabled({ ...base }, 'enable'), true);
-	assert.equal(environmentToggleDisabled({ ...base }, 'disable'), true);
-	assert.equal(environmentToggleDisabled({ ...base }, 'suspend'), true);
+test('turning on is offered only without an environment, on a runner that hosts one, with the permission, and not while busy', () => {
+	assert.equal(environmentCanEnable({ ...base }), true);
+	assert.equal(environmentCanEnable({ ...base, enabled: true }), false);
+	assert.equal(environmentCanEnable({ ...base, available: false }), false);
+	assert.equal(environmentCanEnable({ ...base, permitted: false }), false);
+	assert.equal(environmentCanEnable({ ...base }, 'enable'), false);
+	assert.equal(environmentCanEnable({ ...base }, 'disable'), false);
+	assert.equal(environmentCanEnable({ ...base }, 'suspend'), false);
 });
 
 test('suspend shows only for a running runtime and delete only for an enabled environment', () => {
@@ -79,15 +78,6 @@ test('suspend shows only for a running runtime and delete only for an enabled en
 	assert.equal(environmentCanDelete({ ...enabled, available: false }), false);
 	assert.equal(environmentCanDelete({ ...enabled, permitted: false }), true);
 	assert.equal(environmentCanDelete({ ...base, state: 'failed', error: 'boom' }), false);
-});
-
-test('flipping the toggle turns on directly and turns off only through a confirm', () => {
-	assert.equal(environmentToggleIntent({ ...base, enabled: true }, true), 'enable');
-	assert.equal(environmentToggleIntent({ ...base, enabled: true }, false), 'confirm-disable');
-	assert.equal(environmentToggleIntent({ ...base, available: false }, true), null);
-	assert.equal(environmentToggleIntent({ ...base, permitted: false }, true), null);
-	assert.equal(environmentToggleIntent({ ...base, permitted: false, enabled: true }, false), 'confirm-disable');
-	assert.equal(environmentToggleIntent({ ...base, enabled: true }, true, 'suspend'), null);
 });
 
 test('diagnostics show the stored failure, the runtime failure and a missing-runtime reason', () => {

@@ -125,21 +125,11 @@ export function environmentDiagnostics(view: AgentEnvironmentView, unavailableTe
 	return lines;
 }
 
-/** The toggle is inert without runner support or while a call runs. Without
- * the permission it only stays disabled when no environment exists: an
- * existing environment can still be suspended and deleted by its owner. */
-export function environmentToggleDisabled(view: AgentEnvironmentView, busy: AgentEnvironmentBusy = null): boolean {
-	if (!view.available || busy !== null) return true;
-	if (!view.permitted && view.enabled !== true) return true;
-	return false;
-}
-
-/** What flipping the toggle to `next` does: turn on, open the confirm, or nothing.
- * Turning on needs the permission; turning off is the owner's delete. */
-export function environmentToggleIntent(view: AgentEnvironmentView, next: boolean, busy: AgentEnvironmentBusy = null): 'enable' | 'confirm-disable' | null {
-	if (environmentToggleDisabled(view, busy)) return null;
-	if (next) return view.permitted ? 'enable' : null;
-	return 'confirm-disable';
+/** Turning on is offered while no environment exists, on a runner that
+ * hosts environments, to an owner with the permission, and not while
+ * another call runs. Turning off is the delete, a button of its own. */
+export function environmentCanEnable(view: AgentEnvironmentView, busy: AgentEnvironmentBusy = null): boolean {
+	return view.available && view.permitted && view.enabled !== true && busy === null;
 }
 
 /** Suspend is offered only while the runner says the actor is running. The

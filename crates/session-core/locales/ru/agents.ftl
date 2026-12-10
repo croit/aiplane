@@ -47,7 +47,7 @@ agent-environment-error-failed = Операция со средой не уда�
 
 # Вкладка «Среда» редактора личных агентов (docs/agents-environment.md).
 agents-environment-heading = Среда
-agents-environment-toggle = Постоянная среда
+agents-environment-enable = Включить среду
 agents-environment-help = Агент получает собственный постоянный компьютер: файлы, установленное программное обеспечение и запущенные процессы сохраняются между запусками. Без среды агент каждый запуск выполняется в новой песочнице.
 agents-environment-status = Состояние
 agents-environment-state-provisioning = Подготовка
