@@ -48,6 +48,7 @@ agent-environment-error-failed = Die Umgebungoperation ist fehlgeschlagen. Prüf
 # Der Tab „Umgebung“ im Editor persönlicher Agenten (docs/agents-environment.md).
 agents-environment-heading = Umgebung
 agents-environment-enable = Umgebung einschalten
+agents-environment-retry = Erneut versuchen
 agents-environment-help = Der Agent erhält einen eigenen dauerhaften Rechner: Dateien, installierte Software und laufende Prozesse bleiben über Turns hinweg erhalten. Ohne Umgebung läuft der Agent jeden Turn in einer frischen Sandbox.
 agents-environment-status = Status
 agents-environment-state-provisioning = Wird bereitgestellt

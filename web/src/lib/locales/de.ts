@@ -657,6 +657,7 @@ export const de: Catalog = {
  "agents-environment-heading": "Umgebung",
  "agents-environment-help": "Der Agent erhält einen eigenen dauerhaften Rechner: Dateien, installierte Software und laufende Prozesse bleiben über Turns hinweg erhalten. Ohne Umgebung läuft der Agent jeden Turn in einer frischen Sandbox.",
  "agents-environment-reload": "Umgebung neu laden",
+ "agents-environment-retry": "Erneut versuchen",
  "agents-environment-state-absent": "Nicht vorhanden",
  "agents-environment-state-deleting": "Wird gelöscht",
  "agents-environment-state-failed": "Fehlgeschlagen",

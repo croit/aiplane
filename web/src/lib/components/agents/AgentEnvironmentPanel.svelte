@@ -4,6 +4,7 @@
 		agentEnvironmentApi,
 		environmentCanDelete,
 		environmentCanEnable,
+		environmentOffersEnable,
 		environmentCanSuspend,
 		environmentDiagnostics,
 		environmentStatus,
@@ -101,8 +102,8 @@
 				{#if view}
 					<div class="card-actions flex-wrap justify-end gap-2">
 						<button class="btn btn-ghost btn-sm" type="button" disabled={loading || busy !== null} onclick={() => void refresh()}>{t('agents-environment-reload')}</button>
-						{#if view.enabled !== true && view.permitted}
-							<button class="btn btn-primary btn-sm" type="button" disabled={!environmentCanEnable(view, busy)} onclick={() => void run('enable')}>{t('agents-environment-enable')}</button>
+						{#if environmentOffersEnable(view)}
+							<button class="btn btn-primary btn-sm" type="button" disabled={!environmentCanEnable(view, busy)} onclick={() => void run('enable')}>{t(view.state === 'failed' ? 'agents-environment-retry' : 'agents-environment-enable')}</button>
 						{/if}
 						{#if environmentCanSuspend(view)}
 							<button class="btn btn-sm" type="button" disabled={busy !== null} onclick={() => void run('suspend')}>{t('agents-environment-suspend')}</button>

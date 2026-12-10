@@ -657,6 +657,7 @@ export const zh: Catalog = {
  "agents-environment-heading": "环境",
  "agents-environment-help": "该智能体拥有自己的持久计算机：文件、已安装的软件和正在运行的进程会跨轮次保留。没有环境时，智能体每轮在全新的沙箱中运行。",
  "agents-environment-reload": "重新加载环境",
+ "agents-environment-retry": "重试",
  "agents-environment-state-absent": "不存在",
  "agents-environment-state-deleting": "正在删除",
  "agents-environment-state-failed": "失败",

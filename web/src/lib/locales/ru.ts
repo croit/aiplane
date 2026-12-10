@@ -657,6 +657,7 @@ export const ru: Catalog = {
  "agents-environment-heading": "Среда",
  "agents-environment-help": "Агент получает собственный постоянный компьютер: файлы, установленное программное обеспечение и запущенные процессы сохраняются между запусками. Без среды агент каждый запуск выполняется в новой песочнице.",
  "agents-environment-reload": "Обновить состояние среды",
+ "agents-environment-retry": "Повторить",
  "agents-environment-state-absent": "Отсутствует",
  "agents-environment-state-deleting": "Удаление",
  "agents-environment-state-failed": "Ошибка",

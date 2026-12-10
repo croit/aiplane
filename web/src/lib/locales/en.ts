@@ -657,6 +657,7 @@ export const en: Catalog = {
  "agents-environment-heading": "Environment",
  "agents-environment-help": "The agent gets one persistent machine of its own: files, installed software and running processes survive between turns. Without an environment the agent runs in a fresh sandbox each turn.",
  "agents-environment-reload": "Reload environment",
+ "agents-environment-retry": "Try again",
  "agents-environment-state-absent": "Absent",
  "agents-environment-state-deleting": "Deleting",
  "agents-environment-state-failed": "Failed",

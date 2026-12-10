@@ -48,6 +48,7 @@ agent-environment-error-failed = 环境操作失败。请检查沙箱运行器�
 # 个人智能体编辑器的“环境”标签页（docs/agents-environment.md）。
 agents-environment-heading = 环境
 agents-environment-enable = 开启环境
+agents-environment-retry = 重试
 agents-environment-help = 该智能体拥有自己的持久计算机：文件、已安装的软件和正在运行的进程会跨轮次保留。没有环境时，智能体每轮在全新的沙箱中运行。
 agents-environment-status = 状态
 agents-environment-state-provisioning = 正在预配

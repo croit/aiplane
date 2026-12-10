@@ -125,11 +125,18 @@ export function environmentDiagnostics(view: AgentEnvironmentView, unavailableTe
 	return lines;
 }
 
-/** Turning on is offered while no environment exists, on a runner that
- * hosts environments, to an owner with the permission, and not while
- * another call runs. Turning off is the delete, a button of its own. */
+/** Turning on is offered while no environment exists, and again after a
+ * failed turn-on (the `PUT` retries it), on a runner that hosts
+ * environments, to an owner with the permission, and not while another call
+ * runs. Turning off is the delete, a button of its own. */
 export function environmentCanEnable(view: AgentEnvironmentView, busy: AgentEnvironmentBusy = null): boolean {
-	return view.available && view.permitted && view.enabled !== true && busy === null;
+	return view.available && view.permitted && environmentOffersEnable(view) && busy === null;
+}
+
+/** Whether the turn-on button is shown at all: no environment yet, or a
+ * failed one that a retry may still bring up. */
+export function environmentOffersEnable(view: AgentEnvironmentView): boolean {
+	return view.permitted && (view.enabled !== true || view.state === 'failed');
 }
 
 /** Suspend is offered only while the runner says the actor is running. The
