@@ -90,6 +90,11 @@ pub struct Backend {
     /// (OpenRouter's chat catalog behind a System One pool, z.AI's behind an
     /// image pool) or nothing usable (`~` aliases) is served correctly.
     discovers_models: bool,
+    /// The kind of the pool this view of the upstream belongs to. Discovery
+    /// keeps only the models whose advertised kind matches, so an upstream
+    /// that serves chat, embedding and transcription models from one
+    /// `/models` (another AIplane, say) does not put all of them in a chat pool.
+    pool_kind: PoolKind,
     /// Whether this backend can edit images (image-to-image), not just
     /// generate. Only meaningful on image pools; see
     /// [`BackendConfig::supports_edit`].
@@ -187,7 +192,7 @@ pub struct Backend {
 impl Backend {
     /// `pool_models` is the pool-level fallback, applied when this backend
     /// declares no `models` of its own (backend config wins over pool).
-    fn new(cfg: &BackendConfig, pool_models: &[String]) -> Self {
+    fn new(cfg: &BackendConfig, pool_models: &[String], pool_kind: PoolKind) -> Self {
         let fallback = if cfg.models.is_empty() {
             pool_models
         } else {
@@ -210,6 +215,7 @@ impl Backend {
             // selection, and an empty selection means "serve nothing" rather
             // than "serve the whole account".
             discovers_models: !cfg.provider.is_openrouter() && config_models.is_empty(),
+            pool_kind,
             supports_edit: cfg.supports_edit,
             inflight: AtomicU32::new(0),
             dispatched: AtomicU64::new(0),
@@ -385,6 +391,11 @@ impl Backend {
     /// true exactly when no model is configured for it.
     pub fn discovers_models(&self) -> bool {
         self.discovers_models
+    }
+
+    /// The kind of the pool this view of the upstream belongs to.
+    pub fn pool_kind(&self) -> PoolKind {
+        self.pool_kind
     }
 
     /// Whether this backend advertises image-editing support. Only meaningful
@@ -1032,7 +1043,7 @@ impl Pool {
         let backends = cfg
             .backend
             .iter()
-            .map(|b| Arc::new(Backend::new(b, &cfg.models)))
+            .map(|b| Arc::new(Backend::new(b, &cfg.models, cfg.kind)))
             .collect();
         Self {
             name,
@@ -3427,7 +3438,7 @@ mod tests {
     fn a_bare_alias_on_a_backend_with_no_models_reports_itself_broken() {
         let mut b = backend("qwen-gpu0", 16);
         b.alias = HashMap::from([("default".into(), None)]);
-        let be = Backend::new(&b, &[]);
+        let be = Backend::new(&b, &[], PoolKind::Chat);
 
         assert!(
             be.models_snapshot().is_empty(),
@@ -3648,7 +3659,7 @@ mod tests {
         // Bare alias + exactly one served model: resolves and is advertised.
         let mut b = backend("qwen-gpu0", 4);
         b.alias = HashMap::from([("default".into(), None), ("qwen".into(), None)]);
-        let bare = Backend::new(&b, &[]);
+        let bare = Backend::new(&b, &[], PoolKind::Chat);
         bare.set_models(HashSet::from([served.to_string()]));
         assert_eq!(bare.resolve("default").as_deref(), Some(served));
         assert!(bare.listed_models().contains("default"));
@@ -3665,7 +3676,7 @@ mod tests {
         // correctly configured alias.
         let mut m = backend("qwen-gpu1", 4);
         m.alias = HashMap::from([("default".to_string(), Some("qwen-32b".to_string()))]);
-        let mapped = Backend::new(&m, &[]);
+        let mapped = Backend::new(&m, &[], PoolKind::Chat);
         mapped.set_models(HashSet::from([served.to_string()]));
         assert!(
             mapped.resolve("default").is_none(),
@@ -3676,7 +3687,7 @@ mod tests {
         // Pointed at what the server actually reports, it resolves.
         let mut m2 = backend("qwen-gpu2", 4);
         m2.alias = HashMap::from([("default".to_string(), Some(served.to_string()))]);
-        let ok = Backend::new(&m2, &[]);
+        let ok = Backend::new(&m2, &[], PoolKind::Chat);
         ok.set_models(HashSet::from([served.to_string()]));
         assert_eq!(ok.resolve("default").as_deref(), Some(served));
     }

@@ -47,6 +47,8 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+use super::config::PoolKind;
+
 use crate::server::reasoning::{ReasoningStyle, ThinkingBudget};
 
 /// How long any single identification request may take.
@@ -628,6 +630,27 @@ pub(super) fn read_model_quantizations(body: &serde_json::Value) -> HashMap<Stri
             let id = row.get("id")?.as_str()?;
             let quantization = reported_quantization(row.get("quantization")?)?;
             Some((id.to_string(), quantization))
+        })
+        .collect()
+}
+
+/// The kind each `/models` entry declares for itself, where it declares one
+/// this gateway knows: AIplane lists chat, embedding, transcription and the
+/// rest in one flat list and marks each row with `"kind"`. A row without a
+/// `kind`, or with a value that is not a pool kind, is absent here, because
+/// such a field from another server is not a claim about pool kinds.
+pub(super) fn read_model_kinds(body: &serde_json::Value) -> HashMap<String, PoolKind> {
+    body.get("data")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let id = row.get("id")?.as_str()?;
+            let declared = row.get("kind")?.as_str()?;
+            let kind = PoolKind::ALL
+                .into_iter()
+                .find(|kind| kind.as_str() == declared)?;
+            Some((id.to_string(), kind))
         })
         .collect()
 }
