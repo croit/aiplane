@@ -262,6 +262,7 @@ settings-invalid-whole-number = Saisissez un nombre entier.
 settings-invalid-negative = Saisissez un nombre supérieur ou égal à 0.
 settings-invalid-number = Saisissez un nombre, par exemple 0,7.
 settings-invalid-choice = Choisissez l'une des options proposées.
+settings-invalid-http-url = Saisissez une adresse complète commençant par http:// ou https://, par exemple http://runner:9000.
 settings-invalid-ip-network = « { $entry } » n’est ni une adresse IP ni un réseau CIDR, comme 10.0.0.0/8 ou 2001:db8::/32 : { $reason }.
 settings-invalid-ip-network-prefix-not-number = la longueur de préfixe n’est pas un nombre
 settings-invalid-ip-network-address = l’adresse est invalide

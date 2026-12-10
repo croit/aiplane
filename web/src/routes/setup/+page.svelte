@@ -163,7 +163,7 @@
 
 <svelte:head><title>{t('setup-page-title')}</title></svelte:head>
 
-<div class="w-full">
+<div class="mx-auto w-full max-w-2xl">
 	{#if notice}<div class="alert alert-warning mb-4 text-sm"><span>{notice}</span></div>{/if}
 
 	{#if error}

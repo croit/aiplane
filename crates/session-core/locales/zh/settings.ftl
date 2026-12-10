@@ -261,6 +261,7 @@ settings-invalid-whole-number = 请输入整数。
 settings-invalid-negative = 请输入不小于 0 的数字。
 settings-invalid-number = 请输入数字，例如 0.7。
 settings-invalid-choice = 请从提供的选项中选择。
+settings-invalid-http-url = 请输入以 http:// 或 https:// 开头的完整地址，例如 http://runner:9000。
 settings-invalid-ip-network = “{ $entry }”不是 IP 地址或 CIDR 网段（例如 10.0.0.0/8 或 2001:db8::/32）：{ $reason }。
 settings-invalid-ip-network-prefix-not-number = 前缀长度不是数字
 settings-invalid-ip-network-address = 地址无法解析

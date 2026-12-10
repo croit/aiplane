@@ -3,12 +3,11 @@
 	import {
 		agentEnvironmentApi,
 		environmentCanDelete,
+		environmentCanEnable,
 		environmentCanSuspend,
 		environmentDiagnostics,
 		environmentStatus,
 		environmentTabVisible,
-		environmentToggleDisabled,
-		environmentToggleIntent,
 		type AgentEnvironmentBusy,
 		type AgentEnvironmentView
 	} from '#lib/agent-environment.js';
@@ -79,15 +78,6 @@
 			await refresh();
 		}
 	}
-
-	function flip(event: MouseEvent) {
-		const input = event.currentTarget as HTMLInputElement;
-		// The view decides the checked state; nothing flips before the server agrees.
-		event.preventDefault();
-		const intent = view ? environmentToggleIntent(view, !input.checked, busy) : null;
-		if (intent === 'enable') void run('enable');
-		else if (intent === 'confirm-disable') confirming = true;
-	}
 </script>
 
 {#snippet panelBody()}
@@ -96,16 +86,6 @@
 			<div class="flex flex-wrap items-center justify-between gap-2">
 				<h3 class="card-title text-base">{t('agents-environment-heading')}</h3>
 				<div class="flex flex-wrap items-center gap-2 text-sm">
-					<label class="flex items-center gap-2">
-						<input
-							type="checkbox"
-							class="toggle toggle-primary"
-							checked={view?.enabled === true}
-							disabled={!view || environmentToggleDisabled(view, busy)}
-							onclick={flip}
-						/>
-						<span>{t('agents-environment-toggle')}</span>
-					</label>
 					{#if status}
 						<span class="text-base-content/60">{t('agents-environment-status')}:</span>
 						<StatusPill size="sm" tone={status.tone}>{t(status.key)}</StatusPill>
@@ -121,6 +101,9 @@
 				{#if view}
 					<div class="card-actions flex-wrap justify-end gap-2">
 						<button class="btn btn-ghost btn-sm" type="button" disabled={loading || busy !== null} onclick={() => void refresh()}>{t('agents-environment-reload')}</button>
+						{#if view.enabled !== true && view.permitted}
+							<button class="btn btn-primary btn-sm" type="button" disabled={!environmentCanEnable(view, busy)} onclick={() => void run('enable')}>{t('agents-environment-enable')}</button>
+						{/if}
 						{#if environmentCanSuspend(view)}
 							<button class="btn btn-sm" type="button" disabled={busy !== null} onclick={() => void run('suspend')}>{t('agents-environment-suspend')}</button>
 						{/if}

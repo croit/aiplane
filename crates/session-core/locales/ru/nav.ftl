@@ -54,6 +54,14 @@ nav-sign-out-failed = Не удалось выйти, вы всё ещё в си
 nav-flow-error-title = Ошибка подключения — AIplane
 nav-flow-error-heading = Подключение не было завершено
 nav-flow-error-back = Вернуться в приложение
+
+nav-sign-in-error-title = Не удалось войти — AIplane
+nav-sign-in-error-heading = Вход не завершён
+nav-sign-in-error-restart = Начать вход заново
+nav-sign-in-error-missing = На этот адрес провайдер идентификации возвращает вас после входа. Он был открыт без результата входа, поэтому завершать нечего.
+nav-sign-in-error-provider = Провайдер идентификации отклонил вход.
+nav-sign-in-error-stale = Этот вход был начат в другом браузере, истёк или уже был использован.
+nav-sign-in-error-failed = Шлюзу не удалось завершить вход.
 nav-admin-required = Требуется роль администратора
 nav-source-title = Исходный код (AGPL-3.0)
 nav-source-line = AGPL-3.0 · { $version }

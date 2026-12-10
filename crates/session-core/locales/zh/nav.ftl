@@ -54,6 +54,14 @@ nav-sign-out-failed = 退出登录失败，您仍处于登录状态：{ $error }
 nav-flow-error-title = 连接失败 — AIplane
 nav-flow-error-heading = 连接未完成
 nav-flow-error-back = 返回应用
+
+nav-sign-in-error-title = 登录失败 — AIplane
+nav-sign-in-error-heading = 登录未完成
+nav-sign-in-error-restart = 重新开始登录
+nav-sign-in-error-missing = 身份提供方在登录后会把你送回此地址。此页面打开时没有登录结果，因此没有可完成的内容。
+nav-sign-in-error-provider = 身份提供方拒绝了此次登录。
+nav-sign-in-error-stale = 此次登录是在另一个浏览器中开始的、已过期或已被使用。
+nav-sign-in-error-failed = 网关无法完成登录。
 nav-admin-required = 需要管理员角色
 nav-source-title = 源代码 (AGPL-3.0)
 nav-source-line = AGPL-3.0 · { $version }

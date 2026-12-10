@@ -54,6 +54,14 @@ nav-sign-out-failed = La déconnexion a échoué, vous êtes toujours connecté 
 nav-flow-error-title = Échec de la connexion — AIplane
 nav-flow-error-heading = Cette connexion n’a pas abouti
 nav-flow-error-back = Retour à l’application
+
+nav-sign-in-error-title = Échec de la connexion — AIplane
+nav-sign-in-error-heading = La connexion n’a pas abouti
+nav-sign-in-error-restart = Recommencer la connexion
+nav-sign-in-error-missing = Le fournisseur d’identité vous renvoie à cette adresse après une connexion. Elle a été ouverte sans résultat de connexion, il n’y a donc rien à terminer.
+nav-sign-in-error-provider = Le fournisseur d’identité a refusé la connexion.
+nav-sign-in-error-stale = Cette connexion a été commencée dans un autre navigateur, a expiré ou a déjà été utilisée.
+nav-sign-in-error-failed = La passerelle n’a pas pu terminer la connexion.
 nav-admin-required = Rôle administrateur requis
 nav-source-title = Code source (AGPL-3.0)
 nav-source-line = AGPL-3.0 · { $version }

@@ -77,6 +77,12 @@ pub enum Kind {
     /// textarea because a single-line input would make its content
     /// unreadable.
     TextArea,
+    /// The address of a service the gateway calls. Same storage and control
+    /// as [`Kind::Text`], but a non-empty value must be an absolute `http` or
+    /// `https` URL, or the save is refused: `runner:9000` without a scheme is
+    /// accepted by a text field and then fails every request the gateway
+    /// builds from it. Empty stays allowed, because empty means "off".
+    Url,
     /// A filesystem path. Same storage as [`Kind::Text`]; rendered with a hint
     /// that it is resolved inside the container, which is the single most
     /// common way these get set wrong.
@@ -124,6 +130,7 @@ pub enum Invalid {
     NotNumber,
     NotChoice,
     NotIpNetwork(InvalidNetwork),
+    NotHttpUrl,
 }
 
 impl Invalid {
@@ -134,6 +141,7 @@ impl Invalid {
             Self::Negative => t(lang, "settings-invalid-negative"),
             Self::NotNumber => t(lang, "settings-invalid-number"),
             Self::NotChoice => t(lang, "settings-invalid-choice"),
+            Self::NotHttpUrl => t(lang, "settings-invalid-http-url"),
             Self::NotIpNetwork(invalid) => {
                 let reason = match invalid.fault {
                     NetworkFault::PrefixNotNumber => {
@@ -183,6 +191,7 @@ const fn span_for(kind: Kind) -> Span {
     match kind {
         Kind::Int | Kind::Float | Kind::Bool | Kind::Choice(_) => Span::Half,
         Kind::Text
+        | Kind::Url
         | Kind::TextArea
         | Kind::Path
         | Kind::Secret
@@ -282,6 +291,7 @@ impl FieldSpec {
                 _ => Err(Invalid::NotNumber),
             },
             Kind::Choice(values) if !values.contains(&submitted) => Err(Invalid::NotChoice),
+            Kind::Url => http_url(submitted),
             Kind::List => Ok(json_list(
                 submitted
                     .split(',')
@@ -303,6 +313,20 @@ impl FieldSpec {
             Kind::Choice(values) => values,
             _ => &[],
         }
+    }
+}
+
+/// A blank value, or an absolute `http`/`https` URL with a host, trimmed.
+fn http_url(submitted: &str) -> Result<String, Invalid> {
+    let value = submitted.trim();
+    if value.is_empty() {
+        return Ok(String::new());
+    }
+    match url::Url::parse(value) {
+        Ok(url) if matches!(url.scheme(), "http" | "https") && url.host().is_some() => {
+            Ok(value.to_owned())
+        }
+        _ => Err(Invalid::NotHttpUrl),
     }
 }
 
@@ -567,7 +591,7 @@ pub static SECTIONS: &[SectionSpec] = &[
         user_feature: true,
         fields: &[
             f("sandbox.enabled", Kind::Bool),
-            f("sandbox.runner_url", Kind::Text),
+            f("sandbox.runner_url", Kind::Url),
             f("sandbox.timeout_secs", Kind::Int),
             f("sandbox.max_artifact_bytes", Kind::Int),
         ],
@@ -581,7 +605,7 @@ pub static SECTIONS: &[SectionSpec] = &[
             // Restart-only: the job scheduler polling this URL is a running
             // task, and swapping the URL under it would abandon jobs it has
             // already queued.
-            r("comfyui.base_url", Kind::Text),
+            r("comfyui.base_url", Kind::Url),
             // Restart-only for the same reason; /admin/comfyui has a reload
             // button for the common case of adding a workflow.
             r("comfyui.content_dir", Kind::Path),
@@ -675,7 +699,7 @@ pub static SECTIONS: &[SectionSpec] = &[
             f("feedback.github_token", Kind::Secret),
             f("feedback.github_api_base", Kind::Text),
             f_half("feedback.assets_branch", Kind::Text),
-            f_half("feedback.gitlab_url", Kind::Text),
+            f_half("feedback.gitlab_url", Kind::Url),
             f_half("feedback.gitlab_project_id", Kind::Text),
             f("feedback.gitlab_token", Kind::Secret),
             f("feedback.labels", Kind::List),
@@ -2306,8 +2330,31 @@ mod tests {
         );
         let choice = field("feedback.provider").unwrap();
         assert_eq!(choice.check("gitlab"), Ok("gitlab".to_owned()));
-        let text = field("sandbox.runner_url").unwrap();
+        let text = field("chat.s3.endpoint").unwrap();
         assert_eq!(text.check("anything"), Ok("anything".to_owned()));
+    }
+
+    #[test]
+    fn a_service_address_must_be_an_absolute_http_url_or_blank() {
+        let url = field("sandbox.runner_url").unwrap();
+        assert_eq!(
+            url.check(" http://sandbox-runner.aiplane.svc:9000 "),
+            Ok("http://sandbox-runner.aiplane.svc:9000".to_owned())
+        );
+        assert_eq!(
+            url.check("https://runner.example"),
+            Ok("https://runner.example".to_owned())
+        );
+        assert_eq!(url.check(""), Ok(String::new()), "blank turns it off");
+        // The reported case: accepted as text, then every request failed.
+        for bad in [
+            "sandbox-runner.aiplane.svc:9000",
+            "runner:9000",
+            "ftp://runner",
+            "http://",
+        ] {
+            assert_eq!(url.check(bad), Err(Invalid::NotHttpUrl), "{bad:?}");
+        }
     }
 
     #[test]

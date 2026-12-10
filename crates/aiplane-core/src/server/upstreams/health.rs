@@ -24,11 +24,13 @@
 //! completions` lands on a registry that already knows what's where.
 
 use crate::server::capped_read;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::time::sleep;
 
+use super::config::PoolKind;
 use super::profile;
 use super::registry::{Backend, UpstreamRegistry};
 use crate::server::db::{Pool, upstreams_config};
@@ -635,20 +637,22 @@ async fn probe_once(
     };
 
     let quantizations = profile::read_model_quantizations(&value);
+    let kinds = profile::read_model_kinds(&value);
     let mut remembered = false;
     for (pool_name, view) in target {
+        let served = models_of_kind(&new_set, &kinds, view.pool_kind());
         // Configured models are the catalog, so a pinned view ignores the ids
         // in this body: on an image backend (z.AI's general endpoint) or behind
         // a System One pool (OpenRouter) they are a *different* capability's
         // catalog. It still takes the windows.
         let previous = view.live_models();
-        if view.discovers_models() && previous != new_set {
-            let added: Vec<&String> = new_set.difference(&previous).collect();
-            let removed: Vec<&String> = previous.difference(&new_set).collect();
+        if view.discovers_models() && previous != served {
+            let added: Vec<&String> = served.difference(&previous).collect();
+            let removed: Vec<&String> = previous.difference(&served).collect();
             tracing::info!(
                 pool = %pool_name, backend = %view.name,
                 added = ?added, removed = ?removed,
-                total = new_set.len(),
+                total = served.len(),
                 "advertised models updated"
             );
             // Remember it, so the *next* boot knows this backend's models even
@@ -668,7 +672,7 @@ async fn probe_once(
             }
             remembered = true;
         }
-        view.set_models(new_set.clone());
+        view.set_models(served);
         view.set_context_windows(windows.clone());
         view.set_model_quantizations(quantizations.clone());
         if let Some(context_cap) = context_cap {
@@ -684,6 +688,21 @@ async fn probe_once(
     }
 
     ProbeOutcome::AliveWithModels
+}
+
+/// The advertised models a pool of `kind` serves: those that say they are
+/// of that kind, and those that say nothing, since most servers' `/models`
+/// carries no kind and their models have always been taken as the pool's.
+fn models_of_kind(
+    advertised: &HashSet<String>,
+    kinds: &HashMap<String, PoolKind>,
+    kind: PoolKind,
+) -> HashSet<String> {
+    advertised
+        .iter()
+        .filter(|id| kinds.get(*id).is_none_or(|declared| *declared == kind))
+        .cloned()
+        .collect()
 }
 
 #[derive(Debug, Clone)]
@@ -1047,6 +1066,71 @@ mod tests {
                 .is_ok()
         );
         assert!(registry.route("glm-4.6", PoolKind::SystemOne).is_err());
+    }
+
+    /// Another AIplane as the upstream: one flat `/models` with chat,
+    /// embedding and transcription models, each marked with its `kind`. A
+    /// chat pool and an embedding pool on it each take their own, and a model
+    /// that says nothing about its kind stays where it always went.
+    #[tokio::test]
+    async fn each_pool_takes_only_the_models_of_its_kind() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "object": "list",
+                "data": [
+                    { "id": "qwen-chat", "kind": "chat" },
+                    { "id": "qwen-embed", "kind": "embedding" },
+                    { "id": "qwen-asr", "kind": "transcription" },
+                    { "id": "plain" },
+                    { "id": "odd", "kind": "model" }
+                ]
+            })))
+            .mount(&server)
+            .await;
+        let backend = BackendConfig {
+            name: "aiplane".into(),
+            models: Vec::new(),
+            ..image_backend(&server.uri())
+        };
+        let pool = |kind| UpstreamPoolConfig {
+            voices: Default::default(),
+            offer_voices: Vec::new(),
+            allowed_groups: Vec::new(),
+            level_rank: 0,
+            enforce_limits: true,
+            kind,
+            strategy: PickerStrategy::RoundRobin,
+            models: Vec::new(),
+            fallback_offline: None,
+            backend: vec![backend.clone()],
+        };
+        let registry = UpstreamRegistry::new(&HashMap::from([
+            ("chat".to_string(), pool(PoolKind::Chat)),
+            ("embedding".to_string(), pool(PoolKind::Embedding)),
+        ]))
+        .unwrap();
+        let targets = probe_targets(&registry.pools());
+        assert_eq!(targets.len(), 1);
+        let outcome = probe_once(&reqwest::Client::new(), &targets[0], None).await;
+        assert!(
+            matches!(outcome, ProbeOutcome::AliveWithModels),
+            "{outcome:?}"
+        );
+
+        let models_of = |name: &str| {
+            let pool = registry
+                .pools()
+                .into_iter()
+                .find(|p| p.name == name)
+                .unwrap();
+            let mut ids: Vec<String> = pool.backends[0].live_models().into_iter().collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(models_of("chat"), ["odd", "plain", "qwen-chat"]);
+        assert_eq!(models_of("embedding"), ["odd", "plain", "qwen-embed"]);
     }
 
     #[tokio::test]

@@ -1651,7 +1651,8 @@ fn settings_kind(kind: settings::Kind) -> &'static str {
         settings::Kind::Bool => "bool",
         settings::Kind::Int => "int",
         settings::Kind::Float => "float",
-        settings::Kind::Text => "text",
+        // A URL is typed like any text; the save checks it.
+        settings::Kind::Text | settings::Kind::Url => "text",
         settings::Kind::TextArea => "textarea",
         settings::Kind::Path => "path",
         settings::Kind::Model(_) => "model",

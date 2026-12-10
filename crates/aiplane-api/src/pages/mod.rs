@@ -625,10 +625,69 @@ pub use feedback::{feedback_config, feedback_extract, feedback_submit};
 /// instead of the app layout it used to borrow. The message says what failed
 /// and where to resume; there is nothing actionable to render beyond that.
 pub(super) fn flow_error_page(lang: Lang, status: StatusCode, message: &str) -> Response {
-    let escaped = message
-        .replace('&', "&amp;")
+    error_document(
+        lang,
+        status,
+        ErrorDocument {
+            title: &t(lang, "nav-flow-error-title"),
+            heading: &t(lang, "nav-flow-error-heading"),
+            message,
+            detail: None,
+            link: ("/", &t(lang, "nav-flow-error-back")),
+        },
+    )
+}
+
+/// The page a browser gets when a sign-in round-trip fails: what went wrong
+/// in the reader's language, the gateway's own technical reason beneath it,
+/// and one link to start again — the wizard while no provider is live, the
+/// login otherwise. Same self-contained document as [`flow_error_page`].
+pub fn sign_in_error_page(
+    lang: Lang,
+    status: StatusCode,
+    message: &str,
+    detail: &str,
+    restart: &str,
+) -> Response {
+    error_document(
+        lang,
+        status,
+        ErrorDocument {
+            title: &t(lang, "nav-sign-in-error-title"),
+            heading: &t(lang, "nav-sign-in-error-heading"),
+            message,
+            detail: Some(detail),
+            link: (restart, &t(lang, "nav-sign-in-error-restart")),
+        },
+    )
+}
+
+struct ErrorDocument<'a> {
+    title: &'a str,
+    heading: &'a str,
+    message: &'a str,
+    detail: Option<&'a str>,
+    link: (&'a str, &'a str),
+}
+
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
         .replace('<', "&lt;")
-        .replace('>', "&gt;");
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn error_document(lang: Lang, status: StatusCode, page: ErrorDocument<'_>) -> Response {
+    let detail = page
+        .detail
+        .map(|detail| {
+            format!(
+                "<p style=\"margin:0 0 1.5rem;color:#71717a;font-size:.8rem;\
+                 overflow-wrap:anywhere\"><code>{}</code></p>",
+                escape_html(detail)
+            )
+        })
+        .unwrap_or_default();
     let body = format!(
         "<!doctype html>\n\
          <html lang=\"{}\"><head><meta charset=\"utf-8\">\
@@ -638,13 +697,15 @@ pub(super) fn flow_error_page(lang: Lang, status: StatusCode, message: &str) -> 
          place-items:center;min-height:100dvh;background:#18181b;color:#fafafa\">\
          <main style=\"max-width:34rem;padding:2rem\">\
          <h1 style=\"font-size:1.25rem;margin:0 0 .5rem\">{}</h1>\
-         <p style=\"margin:0 0 1.5rem;color:#a1a1aa\">{escaped}</p>\
-         <a href=\"/\" style=\"color:#fafafa\">{}</a>\
+         <p style=\"margin:0 0 1.5rem;color:#a1a1aa\">{}</p>\
+         {detail}<a href=\"{}\" style=\"color:#fafafa\">{}</a>\
          </main></body></html>",
         lang.code(),
-        t(lang, "nav-flow-error-title"),
-        t(lang, "nav-flow-error-heading"),
-        t(lang, "nav-flow-error-back"),
+        escape_html(page.title),
+        escape_html(page.heading),
+        escape_html(page.message),
+        escape_html(page.link.0),
+        escape_html(page.link.1),
     );
     Response::builder()
         .status(status)
@@ -728,5 +789,27 @@ mod tests {
         assert!(body.contains("Verbindung fehlgeschlagen"));
         assert!(body.contains("Zurück zur App"));
         assert!(body.contains("kaputt &lt;jetzt&gt;"));
+    }
+
+    #[tokio::test]
+    async fn the_sign_in_page_links_to_the_restart_and_escapes_the_detail() {
+        let response = sign_in_error_page(
+            Lang::En,
+            StatusCode::BAD_REQUEST,
+            "Nothing to complete.",
+            "missing <code>",
+            "/auth/login",
+        );
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = session_core::chrome::read_body_to_bytes(response.into_body())
+            .await
+            .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+
+        assert!(body.contains("Sign-in did not complete"));
+        assert!(body.contains("Nothing to complete."));
+        assert!(body.contains("missing &lt;code&gt;"));
+        assert!(body.contains("<a href=\"/auth/login\""));
+        assert!(body.contains("Start the sign-in again"));
     }
 }

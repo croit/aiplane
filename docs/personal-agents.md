@@ -229,10 +229,12 @@ ordinary per-turn sandbox. Deleting the agent retires the environment with it.
 ### Environment tab
 
 The **Environment** tab of the editor loads `GET …/environment` once and keeps
-its state while switching tabs. A toggle turns the environment on (`PUT`,
-shown as provisioning while the call runs; idempotent once ready) and off
-(`DELETE`) — turning off first opens a confirm dialog warning that **all
-files, installed software and running processes in the environment are lost**.
+its state while switching tabs. While no environment exists, **Turn on environment** creates
+one (`PUT`, shown as provisioning while the call runs; idempotent once ready).
+Once it exists, **Delete environment…** removes it (`DELETE`) after a confirm
+dialog warning that **all files, installed software and running processes in
+the environment are lost**. There is no on/off toggle: turning off is a
+deletion, and a control that looks reversible must not be one.
 The status pill shows the runner's live state (`Running`, `Suspended`,
 `Provisioning`, `Failed`, `Absent`); with no live state it shows *Unknown*
 rather than inferring one, except the stored `failed` and `deleting` states,
@@ -240,8 +242,7 @@ and the API's own error and reason texts appear below. **Suspend now**
 (`POST …/environment/suspend`) is offered only while the runtime reports
 `running`. The tab is hidden until the loaded view reports the caller's
 `permitted`, and on a runner that hosts no environments (`available: false`)
-the toggle stays disabled with the server's explanation — the runner's ate
-backend is still pending, so every current deployment shows exactly that. A
+**Turn on environment** stays disabled with the server's explanation. A
 refused call shows the envelope message in the standard error alert.
 
 The workspace API supports personal ownership. Browser logins persist in the

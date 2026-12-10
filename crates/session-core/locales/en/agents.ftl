@@ -52,7 +52,7 @@ agent-environment-error-failed = The environment operation failed. Check the san
 
 # The Environment tab of the personal agent editor (docs/agents-environment.md).
 agents-environment-heading = Environment
-agents-environment-toggle = Persistent environment
+agents-environment-enable = Turn on environment
 agents-environment-help = The agent gets one persistent machine of its own: files, installed software and running processes survive between turns. Without an environment the agent runs in a fresh sandbox each turn.
 agents-environment-status = Status
 agents-environment-state-provisioning = Provisioning
