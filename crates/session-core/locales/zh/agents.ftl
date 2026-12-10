@@ -42,6 +42,7 @@ agent-environment-error-unavailable = 沙箱运行器不提供代理环境。请
 agent-environment-error-forbidden = 你不能使用代理环境。请向管理员申请“代理环境”权限。
 agent-environment-error-not-found = 该代理没有可移除的环境。
 agent-environment-error-conflict = 该代理没有可暂停的环境。请先启用环境。
+agent-environment-error-deleting = 该代理环境正在删除。
 agent-environment-error-failed = 环境操作失败。请检查沙箱运行器后重试。
 
 # 个人智能体编辑器的“环境”标签页（docs/agents-environment.md）。

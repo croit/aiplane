@@ -920,6 +920,11 @@ impl EnvironmentRuntime for Ate {
     ) -> Result<EnvironmentStatus, EnvironmentError> {
         let name = actor_name(agent)?;
         self.bind(agent).await?;
+        // Deleting an actor that is already gone is success: the caller
+        // cannot tell, and a retry after the delete is idempotent.
+        if self.control.actor(&name).await?.is_none() {
+            return Ok(absent());
+        }
         self.control.delete_egress_policy(&name).await?;
         self.control.delete_actor(&name).await?;
         Ok(absent())

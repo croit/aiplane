@@ -87,11 +87,14 @@ impl Router {
             })?;
             let status = response.status();
             let content_type = response.headers().get(header::CONTENT_TYPE).cloned();
-            if !status.is_success() {
+            // A client error is the agent program's answer, so it is passed
+            // through unchanged. Only a transport failure and a 5xx are
+            // runner-level failures (502).
+            if status.is_server_error() {
                 tracing::warn!(
                     status = status.as_u16(),
                     path,
-                    "an agent environment answered with an error"
+                    "an agent environment answered with a server error"
                 );
                 return Err(EnvironmentError::Upstream(status, path));
             }
@@ -250,6 +253,62 @@ mod tests {
             "the agent environment answered HTTP 503 Service Unavailable for /run"
         );
         assert!(!error.to_string().contains("internal detail"));
+    }
+
+    #[tokio::test]
+    async fn a_client_error_is_passed_through_with_its_status_content_type_and_body() {
+        let server = MockServer::start().await;
+        let answer = br#"{"error":{"message":"the actor is gone","type":"invalid_request_error","code":"not_found"}}"#;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(404)
+                    .insert_header("content-type", "application/json")
+                    .set_body_bytes(answer.to_vec()),
+            )
+            .mount(&server)
+            .await;
+
+        let response = router(&server, 1024)
+            .await
+            .forward(ACTOR, request(b"{}"))
+            .await
+            .unwrap();
+
+        assert_eq!(response.status, StatusCode::NOT_FOUND);
+        assert_eq!(
+            response.content_type,
+            Some(HeaderValue::from_static("application/json"))
+        );
+        assert_eq!(response.body, answer);
+        server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn a_conflict_error_is_passed_through_too() {
+        let server = MockServer::start().await;
+        let answer = br#"{"error":{"message":"the actor belongs to another owner","type":"invalid_request_error","code":"conflict"}}"#;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(409)
+                    .insert_header("content-type", "application/json")
+                    .set_body_bytes(answer.to_vec()),
+            )
+            .mount(&server)
+            .await;
+
+        let response = router(&server, 1024)
+            .await
+            .forward(ACTOR, request(b"{}"))
+            .await
+            .unwrap();
+
+        assert_eq!(response.status, StatusCode::CONFLICT);
+        assert_eq!(
+            response.content_type,
+            Some(HeaderValue::from_static("application/json"))
+        );
+        assert_eq!(response.body, answer);
+        server.verify().await;
     }
 
     #[tokio::test]

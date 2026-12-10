@@ -42,6 +42,7 @@ agent-environment-error-unavailable = El ejecutor de sandbox no aloja entornos d
 agent-environment-error-forbidden = No puedes usar entornos de agente. Pide el permiso Entorno de agente a tu administrador.
 agent-environment-error-not-found = Este agente no tiene un entorno que eliminar.
 agent-environment-error-conflict = Este agente no tiene un entorno que suspender. Activa primero el entorno.
+agent-environment-error-deleting = Este entorno de agente se está eliminando.
 agent-environment-error-failed = La operación del entorno falló. Revisa el ejecutor de sandbox e inténtalo de nuevo.
 
 # La pestaña Entorno del editor de agentes personales (docs/agents-environment.md).

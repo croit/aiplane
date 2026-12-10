@@ -42,6 +42,7 @@ agent-environment-error-unavailable = Der Sandbox-Runner bietet keine Agenten-Um
 agent-environment-error-forbidden = Sie dürfen keine Agenten-Umgebungen nutzen. Bitten Sie Ihre Administration um die Berechtigung Agenten-Umgebung.
 agent-environment-error-not-found = Dieser Agent hat keine Umgebung zum Entfernen.
 agent-environment-error-conflict = Dieser Agent hat keine Umgebung zum Anhalten. Schalte die Umgebung zuerst ein.
+agent-environment-error-deleting = Diese Agenten-Umgebung wird gelöscht.
 agent-environment-error-failed = Die Umgebungoperation ist fehlgeschlagen. Prüfen Sie den Sandbox-Runner und versuchen Sie es erneut.
 
 # Der Tab „Umgebung“ im Editor persönlicher Agenten (docs/agents-environment.md).

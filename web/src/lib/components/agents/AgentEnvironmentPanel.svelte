@@ -54,8 +54,9 @@
 	}
 
 	// Load once on mount rather than on first activation: the tab strip can
-	// only offer this tab once a loaded view says `permitted`, and the panel
-	// stays mounted, so switching back never loses the loaded state.
+	// offer the tab once a loaded view says `permitted`, or for an existing
+	// environment even when the permission was revoked, and the panel stays
+	// mounted, so switching back never loses the loaded state.
 	$effect(() => {
 		if (!loaded && !loading && !error) void refresh();
 	});

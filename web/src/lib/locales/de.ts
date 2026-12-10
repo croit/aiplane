@@ -366,6 +366,7 @@ export const de: Catalog = {
  "agent-embed-rate-limited": "Sie senden Nachrichten schneller, als dieser Assistent sie annimmt. Bitte warten Sie {seconds} Sekunden und versuchen Sie es dann erneut.",
  "agent-embed-unavailable": "Dieser Assistent ist vorübergehend nicht verfügbar. Bitte versuchen Sie es später erneut oder nutzen Sie die anderen Kontaktmöglichkeiten der Website.",
  "agent-environment-error-conflict": "Dieser Agent hat keine Umgebung zum Anhalten. Schalte die Umgebung zuerst ein.",
+ "agent-environment-error-deleting": "Diese Agenten-Umgebung wird gelöscht.",
  "agent-environment-error-failed": "Die Umgebungoperation ist fehlgeschlagen. Prüfen Sie den Sandbox-Runner und versuchen Sie es erneut.",
  "agent-environment-error-forbidden": "Sie dürfen keine Agenten-Umgebungen nutzen. Bitten Sie Ihre Administration um die Berechtigung Agenten-Umgebung.",
  "agent-environment-error-not-found": "Dieser Agent hat keine Umgebung zum Entfernen.",

@@ -58,11 +58,14 @@ export const agentEnvironmentApi = {
 };
 
 /**
- * Whether the editor offers the tab: only a loaded view that says `permitted`
- * opens it — while the permission is still unknown the tab stays hidden.
+ * Whether the editor offers the tab: a loaded view that says `permitted`
+ * opens it (the toggle can turn an environment on), and a view that has an
+ * existing environment stays visible even when the permission was revoked
+ * (the owner may still suspend and delete it).
  */
 export function environmentTabVisible(view: AgentEnvironmentView | null | undefined): boolean {
-	return view?.permitted === true;
+	if (!view) return false;
+	return view.enabled === true || view.permitted === true;
 }
 
 export interface EnvironmentStatus {
@@ -122,23 +125,31 @@ export function environmentDiagnostics(view: AgentEnvironmentView, unavailableTe
 	return lines;
 }
 
-/** The toggle is inert without runner support, without permission, or while a call runs. */
+/** The toggle is inert without runner support or while a call runs. Without
+ * the permission it only stays disabled when no environment exists: an
+ * existing environment can still be suspended and deleted by its owner. */
 export function environmentToggleDisabled(view: AgentEnvironmentView, busy: AgentEnvironmentBusy = null): boolean {
-	return !view.permitted || !view.available || busy !== null;
+	if (!view.available || busy !== null) return true;
+	if (!view.permitted && view.enabled !== true) return true;
+	return false;
 }
 
-/** What flipping the toggle to `next` does: turn on, open the confirm, or nothing. */
+/** What flipping the toggle to `next` does: turn on, open the confirm, or nothing.
+ * Turning on needs the permission; turning off is the owner's delete. */
 export function environmentToggleIntent(view: AgentEnvironmentView, next: boolean, busy: AgentEnvironmentBusy = null): 'enable' | 'confirm-disable' | null {
 	if (environmentToggleDisabled(view, busy)) return null;
-	return next ? 'enable' : 'confirm-disable';
+	if (next) return view.permitted ? 'enable' : null;
+	return 'confirm-disable';
 }
 
-/** Suspend is offered only while the runner says the actor is running. */
+/** Suspend is offered only while the runner says the actor is running. The
+ * owner may suspend an existing environment without the permission. */
 export function environmentCanSuspend(view: AgentEnvironmentView): boolean {
-	return view.permitted && view.available && view.enabled && view.runtime?.state === 'running';
+	return view.available && view.enabled && view.runtime?.state === 'running';
 }
 
-/** Delete is offered only for an existing environment on a usable runner. */
+/** Delete is offered only for an existing environment on a usable runner;
+ * the owner may delete one without the permission. */
 export function environmentCanDelete(view: AgentEnvironmentView): boolean {
-	return view.permitted && view.available && view.enabled;
+	return view.available && view.enabled;
 }

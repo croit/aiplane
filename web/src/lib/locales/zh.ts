@@ -366,6 +366,7 @@ export const zh: Catalog = {
  "agent-embed-rate-limited": "您发送消息的速度超过了此助手的接收速度。请等待 {seconds} 秒后再试。",
  "agent-embed-unavailable": "此助手暂时不可用。请稍后再试，或使用本网站的其他联系方式。",
  "agent-environment-error-conflict": "该代理没有可暂停的环境。请先启用环境。",
+ "agent-environment-error-deleting": "该代理环境正在删除。",
  "agent-environment-error-failed": "环境操作失败。请检查沙箱运行器后重试。",
  "agent-environment-error-forbidden": "你不能使用代理环境。请向管理员申请“代理环境”权限。",
  "agent-environment-error-not-found": "该代理没有可移除的环境。",

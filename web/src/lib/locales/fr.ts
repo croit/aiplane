@@ -366,6 +366,7 @@ export const fr: Catalog = {
  "agent-embed-rate-limited": "Vous envoyez des messages plus vite que cet assistant ne les accepte. Veuillez patienter {seconds} secondes, puis réessayer.",
  "agent-embed-unavailable": "Cet assistant est temporairement indisponible. Veuillez réessayer plus tard ou utiliser les autres moyens de contact du site.",
  "agent-environment-error-conflict": "Cet agent n’a pas d’environnement à suspendre. Active d’abord l’environnement.",
+ "agent-environment-error-deleting": "Cet environnement d'agent est en cours de suppression.",
  "agent-environment-error-failed": "L’opération sur l’environnement a échoué. Vérifie l’exécuteur sandbox et réessaie.",
  "agent-environment-error-forbidden": "Tu ne peux pas utiliser d’environnements d’agent. Demande le droit Environnement d’agent à ton administrateur.",
  "agent-environment-error-not-found": "Cet agent n’a pas d’environnement à supprimer.",

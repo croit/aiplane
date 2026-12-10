@@ -1140,51 +1140,20 @@ class ServeHandler(BaseHTTPRequestHandler):
         self.reply_json(200, resp)
 
     def handle_workspace(self):
-        """`{"workspace":{...},"operation":{...}}` — the runner's
-        `WorkspaceRequest` wrapper. The identity is checked by the runner, which
-        is the only thing that can reach this port, so the actor reads the shape
-        and ignores the value: inside the environment there is nothing else to
-        authorize against."""
-        body = self.read_json()
-        unexpected = set(body) - {"workspace", "operation", "environment"}
-        identity = body.get("workspace")
-        if unexpected or not isinstance(identity, dict):
+        """The bare `WorkspaceOperation` — the runner's `WorkspaceRequest`
+        operation, forwarded without the wrapper. The identity is checked
+        by the runner, which is the only thing that can reach this port, so
+        the actor reads the operation and ignores any claimed owner:
+        inside the environment there is nothing else to authorize
+        against."""
+        operation = self.read_json()
+        if not isinstance(operation, dict) or not isinstance(operation.get("kind"), str):
             raise ApiError(
                 400,
                 "bad_request",
-                "expected {\"workspace\":{\"owner_user_id\":...,\"agent_id\":...},"
-                "\"operation\":{...}}"
-                + (
-                    f": unexpected field {sorted(unexpected)[0]!r}"
-                    if unexpected
-                    else ": workspace must be the agent identity object"
-                ),
+                "workspace request must be an object with a kind",
             )
-        # The value is ignored, so only the shape is checked: a request that lost
-        # its identity is a bug upstream, not a thing to act on here.
-        if set(identity) != {"owner_user_id", "agent_id"} or not all(
-            isinstance(identity[field], str) and identity[field]
-            for field in ("owner_user_id", "agent_id")
-        ):
-            raise ApiError(
-                400,
-                "bad_request",
-                'workspace must hold exactly a non-empty "owner_user_id" and "agent_id"',
-            )
-        if "environment" in body and not isinstance(body["environment"], bool):
-            raise ApiError(
-                400,
-                "bad_request",
-                "workspace request field environment must be a boolean when present",
-            )
-        operation = body.get("operation")
-        if not isinstance(operation, dict):
-            raise ApiError(
-                400,
-                "bad_request",
-                "workspace request field operation must be an object with a kind",
-            )
-        kind = operation.get("kind")
+        kind = operation["kind"]
         workspace = self.server.workspace
 
         def path_field(name):

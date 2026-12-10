@@ -42,6 +42,7 @@ agent-environment-error-unavailable = Исполнитель sandbox не раз
 agent-environment-error-forbidden = Вам нельзя использовать среды агентов. Запросите у администратора право «Среда агента».
 agent-environment-error-not-found = У этого агента нет среды для удаления.
 agent-environment-error-conflict = У этого агента нет среды для приостановки. Сначала включите среду.
+agent-environment-error-deleting = Среда агента удаляется.
 agent-environment-error-failed = Операция со средой не удалась. Проверьте исполнитель sandbox и повторите попытку.
 
 # Вкладка «Среда» редактора личных агентов (docs/agents-environment.md).

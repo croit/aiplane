@@ -184,15 +184,18 @@ pub async fn mark_deleting(pool: &Pool, agent_id: &str) -> Result<bool, DbError>
 }
 
 /// The runner confirmed deletion: remove the row and record
-/// `agent_environment_deleted` for its actor on the same transaction.
-/// `Ok(false)` when there is no row.
+/// `agent_environment_deleted` for its actor on the same transaction,
+/// but only while the row is still in `deleting`: a concurrent deletion
+/// already removed it.
+/// `Ok(false)` when there is no row in `deleting`.
 pub async fn retire(pool: &Pool, agent_id: &str, actor_id: &str) -> Result<bool, DbError> {
     let mut tx = WriteTx::begin(pool).await?;
-    let deleted = sqlx::query("DELETE FROM agent_environments WHERE agent_id = ?")
-        .bind(agent_id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
+    let deleted =
+        sqlx::query("DELETE FROM agent_environments WHERE agent_id = ? AND state = 'deleting'")
+            .bind(agent_id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
     if deleted == 1 {
         agent_audit::append(
             &mut tx,
@@ -322,6 +325,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn retire_only_deletes_a_row_that_is_still_deleting() {
+        let pool = pool().await;
+        let agent = owned_agent(&pool, "Hosted").await;
+        provision(&pool, &agent).await.unwrap();
+        assert!(mark_ready(&pool, &agent, "alice").await.unwrap());
+        // A ready row is not deleted by a retire: only the deleting state
+        // is.
+        assert!(!retire(&pool, &agent, "alice").await.unwrap());
+        assert!(get(&pool, &agent).await.unwrap().is_some());
+        assert!(mark_deleting(&pool, &agent).await.unwrap());
+        assert!(retire(&pool, &agent, "alice").await.unwrap());
+        assert_eq!(get(&pool, &agent).await.unwrap(), None);
+    }
+
+    #[tokio::test]
     async fn transitions_without_a_row_change_nothing_and_retire_records_the_deletion() {
         let pool = pool().await;
         let agent = owned_agent(&pool, "Temporary").await;
@@ -331,6 +349,7 @@ mod tests {
         assert!(!retire(&pool, &agent, "alice").await.unwrap());
         provision(&pool, &agent).await.unwrap();
         assert!(mark_ready(&pool, &agent, "alice").await.unwrap());
+        assert!(mark_deleting(&pool, &agent).await.unwrap());
         assert!(retire(&pool, &agent, "alice").await.unwrap());
         assert_eq!(get(&pool, &agent).await.unwrap(), None);
         let kinds = audit_kinds(&pool, &agent).await;

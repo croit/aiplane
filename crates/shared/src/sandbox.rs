@@ -47,7 +47,7 @@ pub struct AgentWorkspaceScope {
     /// Run in the agent's persistent environment instead of a runner
     /// container. Set by the gateway from `agent_environments`, never by
     /// tool arguments.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub environment: bool,
 }
 
@@ -85,7 +85,7 @@ pub struct WorkspaceRequest {
     pub workspace: OwnedAgentWorkspace,
     pub operation: WorkspaceOperation,
     /// Operate on the `/workspace` of the agent's persistent environment.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub environment: bool,
 }
 
@@ -397,6 +397,22 @@ mod tests {
         }))
         .unwrap();
         assert!(!request.environment);
+        // A runner predating the flag parses the request without it, and
+        // the flag is not serialized back, so such a runner keeps working.
+        let value = serde_json::to_value(&request).unwrap();
+        assert!(value.get("environment").is_none(), "{value}");
+    }
+
+    #[test]
+    fn agent_workspace_scope_omits_the_environment_flag_when_false() {
+        let scope: AgentWorkspaceScope = serde_json::from_value(serde_json::json!({
+            "workspace": {"owner_user_id": "person", "agent_id": "agent"},
+            "turn_id": "turn", "purpose": "workspace"
+        }))
+        .unwrap();
+        assert!(!scope.environment);
+        let value = serde_json::to_value(&scope).unwrap();
+        assert!(value.get("environment").is_none(), "{value}");
     }
 
     #[test]

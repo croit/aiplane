@@ -121,21 +121,63 @@ async fn permission_denied_is_forbidden_before_any_write() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["permitted"], false);
     assert_eq!(body["available"], true);
-    for (method, suffix) in [
-        (Method::PUT, String::new()),
-        (Method::POST, "/suspend".to_string()),
-        (Method::DELETE, String::new()),
-    ] {
+    // Turning an environment on still requires the permission.
+    for (method, suffix) in [(Method::PUT, String::new())] {
         let (status, body) = fx
             .send(Some(&fx.bob), method, &format!("{url}{suffix}"), None)
             .await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
         assert_eq!(body["error"]["code"], "environment_forbidden");
     }
+    // Suspending and deleting an environment that does not exist is not a
+    // permission question: the row is absent, so the answers are the
+    // conflict and not-found of a missing environment.
+    for (method, suffix, status, code) in [
+        (
+            Method::POST,
+            "/suspend".to_string(),
+            StatusCode::CONFLICT,
+            "environment_conflict",
+        ),
+        (
+            Method::DELETE,
+            String::new(),
+            StatusCode::NOT_FOUND,
+            "not_found",
+        ),
+    ] {
+        let (actual, body) = fx
+            .send(Some(&fx.bob), method, &format!("{url}{suffix}"), None)
+            .await;
+        assert_eq!(actual, status, "{body}");
+        assert_eq!(body["error"]["code"], code);
+    }
     // Nothing reached the runner, and no row exists to have been changed.
     assert!(runner_calls(&runner, "/environment").await.is_empty());
     let (_, view) = fx.get(&fx.bob, &url).await;
     assert_eq!(view["enabled"], false);
+}
+
+#[tokio::test]
+async fn put_is_refused_while_a_deletion_is_in_progress() {
+    let fx = fixture().await;
+    let id = permitted_agent(&fx).await;
+    // The owner started a deletion: the row is marked deleting, and a
+    // concurrent enable must not overwrite it.
+    sqlx::query(
+        "INSERT INTO agent_environments (agent_id, state, error, created_at, updated_at) \
+         VALUES (?,'deleting',NULL,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+    )
+    .bind(&id)
+    .execute(&fx.state.db)
+    .await
+    .unwrap();
+    let runner = environment_runner(true).await;
+    install_runner(&fx, &runner);
+    let url = format!("/api/v0/agents/{id}/environment");
+    let (status, body) = fx.send(Some(&fx.alice), Method::PUT, &url, None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"]["code"], "environment_conflict");
 }
 
 #[tokio::test]
@@ -241,7 +283,9 @@ async fn a_failed_provision_persists_failed_and_answers_a_non_2xx() {
             "workspace":{"owner_user_id":"alice","agent_id":id},
             "operation":"ensure"
         })))
-        .respond_with(ResponseTemplate::new(500).set_body_string("ate rejected the template"))
+        .respond_with(
+            ResponseTemplate::new(500).set_body_string(r#"{"error":"ate rejected the template"}"#),
+        )
         .mount(&runner)
         .await;
     install_runner(&fx, &runner);
@@ -250,14 +294,14 @@ async fn a_failed_provision_persists_failed_and_answers_a_non_2xx() {
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
     assert_eq!(body["error"]["code"], "environment_failed");
     assert!(body["error"]["message"].is_string());
-    // The row is persisted at failed with an error, and the runner's raw
-    // words are not echoed back to the caller.
+    // The row is persisted at failed with the runner's reason, and the
+    // caller's answer keeps the caller-safe message.
     assert!(!body.to_string().contains("ate rejected"));
     let (status, view) = fx.get(&fx.alice, &url).await;
     assert_eq!(status, StatusCode::OK, "{view}");
     assert_eq!(view["enabled"], true);
     assert_eq!(view["state"], "failed");
-    assert!(view["error"].is_string());
+    assert_eq!(view["error"], "ate rejected the template");
 }
 
 #[tokio::test]

@@ -5,7 +5,7 @@ use super::SandboxClient;
 use aiplane_core::server::capped_read::{self, CappedReadError};
 use shared::sandbox::{
     BrowserControlRequest, BrowserControlResponse, EnvironmentOperation, EnvironmentRequest,
-    EnvironmentState, EnvironmentStatus, WorkspaceListResponse, WorkspaceOperation,
+    EnvironmentState, EnvironmentStatus, RunError, WorkspaceListResponse, WorkspaceOperation,
     WorkspaceRequest,
 };
 use std::sync::atomic::Ordering;
@@ -35,6 +35,23 @@ pub enum WorkspaceClientError {
     InvalidRequest,
     #[error("The workspace operation failed. Check runner availability and retry.")]
     Failed,
+    /// The runner answered with an error envelope: the message is the
+    /// runner's own reason, sanitized and length-capped.
+    #[error("{0}")]
+    RunnerMessage(String),
+}
+
+/// The most the runner's error-envelope message may be stored as: one
+/// line of text.
+const MAX_RUNNER_MESSAGE_CHARS: usize = 512;
+
+/// The runner's error-envelope message for the row that stores it:
+/// control characters become spaces, and the result is capped.
+fn runner_message(raw: &str) -> String {
+    raw.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(MAX_RUNNER_MESSAGE_CHARS)
+        .collect()
 }
 
 fn read_error(error: CappedReadError) -> WorkspaceClientError {
@@ -146,13 +163,6 @@ impl SandboxClient {
         self.environment.load(Ordering::Acquire)
     }
 
-    /// The environment capability of the last probe, without probing again —
-    /// for callers that already ran one runner request, like the cleanup pass
-    /// retiring an environment together with the agent's workspace.
-    pub fn environment_supported(&self) -> bool {
-        self.environment.load(Ordering::Acquire)
-    }
-
     /// Drive one environment operation on the runner (`POST /environment`).
     ///
     /// Refuses with [`WorkspaceClientError::Unavailable`] before the call when
@@ -185,16 +195,25 @@ impl SandboxClient {
             .map_err(|_| WorkspaceClientError::Unavailable)?;
         let status = response.status();
         if !status.is_success() {
-            capped_read::read_capped(response, 16 * 1024)
+            let body = capped_read::read_capped(response, 16 * 1024)
                 .await
                 .map_err(read_error)?;
+            // `410` means the agent's storage was retired, so the
+            // environment is already gone: the caller treats that as a
+            // completed deletion. A failure keeps the runner's own reason
+            // from its error envelope; refusals keep their status mapping.
             return Err(match status.as_u16() {
                 400 => WorkspaceClientError::InvalidRequest,
-                404 => WorkspaceClientError::NotFound,
+                404 | 410 => WorkspaceClientError::NotFound,
                 409 => WorkspaceClientError::Conflict,
                 413 => WorkspaceClientError::TooLarge,
                 503 => WorkspaceClientError::Unavailable,
-                _ => WorkspaceClientError::Failed,
+                _ => match serde_json::from_slice::<RunError>(&body) {
+                    Ok(envelope) => {
+                        WorkspaceClientError::RunnerMessage(runner_message(&envelope.error))
+                    }
+                    Err(_) => WorkspaceClientError::Failed,
+                },
             });
         }
         let bytes = capped_read::read_capped(response, 64 * 1024)
@@ -607,6 +626,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn environment_call_passes_the_runners_error_envelope_message_through() {
+        let server = MockServer::start().await;
+        environment_healthy(&server).await;
+        // The runner's error envelope, as the runner's /environment
+        // failure path writes it.
+        Mock::given(method("POST"))
+            .and(path("/environment"))
+            .respond_with(
+                ResponseTemplate::new(500)
+                    .set_body_string(r#"{"error":"ate rejected the template"}"#),
+            )
+            .mount(&server)
+            .await;
+        let error = client(&server)
+            .environment(EnvironmentOperation::Ensure, owner())
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            WorkspaceClientError::RunnerMessage(ref message)
+                if message == "ate rejected the template"
+        ));
+    }
+
+    #[tokio::test]
+    async fn environment_call_caps_and_sanitizes_the_runners_error_envelope_message() {
+        let server = MockServer::start().await;
+        environment_healthy(&server).await;
+        let long = format!("{}\nsecond line", "y".repeat(600));
+        let body = format!(r#"{{"error":{}}}"#, serde_json::json!(long));
+        Mock::given(method("POST"))
+            .and(path("/environment"))
+            .respond_with(ResponseTemplate::new(500).set_body_string(body))
+            .mount(&server)
+            .await;
+        let error = client(&server)
+            .environment(EnvironmentOperation::Ensure, owner())
+            .await
+            .unwrap_err();
+        match error {
+            WorkspaceClientError::RunnerMessage(message) => {
+                assert!(message.chars().count() <= 512);
+                assert!(!message.contains('\n'));
+            }
+            other => panic!("expected the runner's message, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
     async fn environment_call_maps_refusals_without_exposing_runner_body_data() {
         for (status, kind) in [
             (404, "not-found"),
@@ -637,6 +705,7 @@ mod tests {
                 WorkspaceClientError::Failed => "failed",
                 WorkspaceClientError::TooLarge => "too-large",
                 WorkspaceClientError::InvalidRequest => "invalid",
+                WorkspaceClientError::RunnerMessage(_) => "runner-message",
             };
             assert_eq!(actual, kind);
         }

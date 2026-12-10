@@ -42,6 +42,7 @@ agent-environment-error-unavailable = L’exécuteur sandbox n’héberge pas d�
 agent-environment-error-forbidden = Tu ne peux pas utiliser d’environnements d’agent. Demande le droit Environnement d’agent à ton administrateur.
 agent-environment-error-not-found = Cet agent n’a pas d’environnement à supprimer.
 agent-environment-error-conflict = Cet agent n’a pas d’environnement à suspendre. Active d’abord l’environnement.
+agent-environment-error-deleting = Cet environnement d'agent est en cours de suppression.
 agent-environment-error-failed = L’opération sur l’environnement a échoué. Vérifie l’exécuteur sandbox et réessaie.
 
 # L’onglet Environnement de l’éditeur d’agents personnels (docs/agents-environment.md).

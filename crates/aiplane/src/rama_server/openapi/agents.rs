@@ -145,20 +145,20 @@ pub(super) fn operations() -> Vec<Op> {
             .ok(json::<
                 aiplane_api::pages::json_agent_environment::AgentEnvironmentView,
             >())
-            .errors(&[403, 404, 409, 502, 503]),
+            .errors(&[400, 404, 500]),
         put("/api/v0/agents/{id}/environment", Access::Session)
             .ok(json::<
                 aiplane_api::pages::json_agent_environment::AgentEnvironmentView,
             >())
-            .errors(&[403, 404, 502, 503]),
+            .errors(&[400, 403, 404, 409, 500, 502, 503]),
         post("/api/v0/agents/{id}/environment/suspend", Access::Session)
             .ok(json::<
                 aiplane_api::pages::json_agent_environment::AgentEnvironmentView,
             >())
-            .errors(&[403, 404, 409, 502, 503]),
+            .errors(&[400, 404, 409, 500, 502, 503]),
         delete("/api/v0/agents/{id}/environment", Access::Session)
             .no_content()
-            .errors(&[403, 404, 502, 503]),
+            .errors(&[400, 404, 409, 500, 502, 503]),
         get("/api/v0/agents/{id}/profile", Access::Session)
             .ok(json::<
                 aiplane_api::pages::json_owned_agents::AgentProfileView,

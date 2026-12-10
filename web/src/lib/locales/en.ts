@@ -366,6 +366,7 @@ export const en: Catalog = {
  "agent-embed-rate-limited": "You are sending messages faster than this assistant accepts them. Please wait {seconds} seconds and try again.",
  "agent-embed-unavailable": "This assistant is temporarily unavailable. Please try again later or use the website's other contact options.",
  "agent-environment-error-conflict": "This agent has no environment to suspend. Turn the environment on first.",
+ "agent-environment-error-deleting": "This agent environment is being deleted.",
  "agent-environment-error-failed": "The environment operation failed. Check the sandbox runner and try again.",
  "agent-environment-error-forbidden": "You may not use agent environments. Ask your administrator for the Agent environment permission.",
  "agent-environment-error-not-found": "This agent has no environment to remove.",

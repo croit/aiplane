@@ -306,6 +306,55 @@ async fn a_run_for_an_environment_is_forwarded_as_it_came_and_the_answer_is_pass
     );
 }
 
+/// The shared workspace operation fixture: one bare operation, exactly
+/// what the runner forwards to the environment's `/workspace`.
+fn workspace_operation_fixture() -> String {
+    std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/workspace-operation.json"
+    ))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn the_forwarded_workspace_operation_is_the_shared_fixture_and_parses() {
+    let fixture = workspace_operation_fixture();
+    // The shared wire type is the parser for the bare operation: the
+    // fixture must deserialize into a list operation.
+    let operation: WorkspaceOperation = serde_json::from_str(&fixture).unwrap();
+    assert_eq!(operation, list());
+    // The runner serializes the operation it was given, so for this
+    // fixture the forwarded body is the fixture's own text.
+    assert_eq!(serde_json::to_vec(&operation).unwrap(), fixture.as_bytes());
+
+    let environment = Fixture::available().await;
+    environment.runtime.ensure(&identity()).await.unwrap();
+    Mock::given(method("POST"))
+        .and(path("/workspace"))
+        .and(header("ate-target-actor", format!("aiplane/{ACTOR}")))
+        .and(body_bytes(fixture.as_bytes().to_vec()))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/json")
+                .set_body_bytes(br#"{"entries":[],"next_cursor":null,"busy":false}"#.to_vec()),
+        )
+        .expect(1)
+        .mount(&environment.router)
+        .await;
+
+    let (status, content_type, body) = send(
+        &environment.state,
+        Method::POST,
+        "/workspace",
+        workspace_request(true, operation),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(content_type.as_deref(), Some("application/json"));
+    assert_eq!(body, br#"{"entries":[],"next_cursor":null,"busy":false}"#);
+    environment.router.verify().await;
+}
+
 fn identity() -> OwnedAgentWorkspace {
     OwnedAgentWorkspace {
         owner_user_id: "person".into(),

@@ -185,7 +185,7 @@ fn workspace_error(error: WorkspaceClientError, lang: Lang) -> Response {
             "workspace_invalid",
             "agent-workspace-error-invalid",
         ),
-        WorkspaceClientError::Failed => (
+        WorkspaceClientError::Failed | WorkspaceClientError::RunnerMessage(_) => (
             StatusCode::BAD_GATEWAY,
             "workspace_failed",
             "agent-workspace-error-failed",

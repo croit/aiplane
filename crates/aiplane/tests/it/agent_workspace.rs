@@ -214,7 +214,7 @@ async fn configured_personal_workspace_lists_actual_entries_and_preserves_bound_
     let requests = workspace_rpcs(&runner).await;
     assert_eq!(
         requests[0],
-        json!({"workspace":{"owner_user_id":"alice","agent_id":owned_agent},"operation":{"kind":"list","path":"project","after":null},"environment":false})
+        json!({"workspace":{"owner_user_id":"alice","agent_id":owned_agent},"operation":{"kind":"list","path":"project","after":null}})
     );
     assert_eq!(requests[1]["operation"]["after"], "Actual-ß.txt");
     assert_eq!(
@@ -271,7 +271,7 @@ async fn configured_personal_workspace_downloads_raw_private_attachments() {
     );
     assert_eq!(
         workspace_rpcs(&runner).await[0],
-        json!({"workspace":{"owner_user_id":"alice","agent_id":owned_agent},"operation":{"kind":"read","path":"project/Actual-ß.txt"},"environment":false})
+        json!({"workspace":{"owner_user_id":"alice","agent_id":owned_agent},"operation":{"kind":"read","path":"project/Actual-ß.txt"}})
     );
 }
 
@@ -321,7 +321,7 @@ async fn configured_personal_workspace_mutations_send_exact_trusted_owner_paths_
     assert_eq!(requests.len(), 3);
     assert_eq!(
         requests[0],
-        json!({"workspace":{"owner_user_id":"alice","agent_id":owned_agent},"operation":{"kind":"write","path":"project/Actual-ß.bin","content_b64":shared::b64::encode(&bytes)},"environment":false})
+        json!({"workspace":{"owner_user_id":"alice","agent_id":owned_agent},"operation":{"kind":"write","path":"project/Actual-ß.bin","content_b64":shared::b64::encode(&bytes)}})
     );
     assert_eq!(
         requests[1]["operation"],

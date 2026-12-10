@@ -5,12 +5,14 @@
 //! on/off switch (`docs/agents-environment.md`).
 //!
 //! Owner-only, exactly like the workspace API: an agent the caller does not
-//! own answers 404, never 403. On top of ownership every mutation requires
-//! the caller's group to hold `can_use_agent_environment` *now* — revoking
-//! the permission hides the option and refuses the call, without touching the
-//! stored row — and the runner to report it hosts environments. The stored
-//! row records only what the owner asked for; whether the actor is running,
-//! suspended or provisioning is read live from the runner on every GET.
+//! own answers 404, never 403. Turning an environment on (PUT) requires the
+//! caller's group to hold `can_use_agent_environment` *now* — revoking the
+//! permission hides the option and refuses the call, without touching the
+//! stored row — while the owner may suspend and delete an environment that
+//! already exists without the permission. The runner must report it hosts
+//! environments. The stored row records only what the owner asked for;
+//! whether the actor is running, suspended or provisioning is read live
+//! from the runner on every GET.
 
 use std::sync::Arc;
 
@@ -129,7 +131,7 @@ fn runner_error(error: WorkspaceClientError, lang: Lang) -> Response {
             "environment_invalid",
             "agent-environment-error-failed",
         ),
-        WorkspaceClientError::Failed => (
+        WorkspaceClientError::Failed | WorkspaceClientError::RunnerMessage(_) => (
             StatusCode::BAD_GATEWAY,
             "environment_failed",
             "agent-environment-error-failed",
@@ -227,6 +229,16 @@ pub async fn get_environment(State(state): State<Arc<RamaState>>, req: Request) 
     view(available, permitted, row.as_ref(), runtime, reason)
 }
 
+/// The reason to store for a failed environment call: the runner's own
+/// error-envelope message when the client carried it, so the row shows
+/// the runner's reason rather than the client's generic message.
+fn runner_reason(error: &WorkspaceClientError) -> String {
+    match error {
+        WorkspaceClientError::RunnerMessage(message) => message.clone(),
+        _ => error.to_string(),
+    }
+}
+
 /// Why a live status was not fetched, in the caller's language. The runner's
 /// body is not echoed — `runner_error` already maps to the safe message.
 fn refuse_reason(error: WorkspaceClientError, lang: Lang) -> String {
@@ -264,6 +276,17 @@ pub async fn put_environment(State(state): State<Arc<RamaState>>, req: Request) 
             );
         }
     };
+    // A deletion in flight must not be overwritten by a concurrent enable.
+    if current
+        .as_ref()
+        .is_some_and(|row| row.state == agent_environments::EnvironmentState::Deleting)
+    {
+        return super::json_error(
+            StatusCode::CONFLICT,
+            "environment_conflict",
+            &t(auth.lang, "agent-environment-error-deleting"),
+        );
+    }
     if current
         .as_ref()
         .is_some_and(|row| row.state == agent_environments::EnvironmentState::Ready)
@@ -296,20 +319,36 @@ pub async fn put_environment(State(state): State<Arc<RamaState>>, req: Request) 
         .await;
     match ensure {
         Ok(_) => {
-            if let Err(error) =
-                agent_environments::mark_ready(&state.db, &auth.agent_id, &auth.user_id).await
-            {
-                tracing::warn!(error = %error, "the runner created the environment but its row could not be marked ready");
+            // The row must still exist: if it was deleted meanwhile (the
+            // agent was deleted), the enable cannot be recorded and the
+            // PUT does not answer 200.
+            match agent_environments::mark_ready(&state.db, &auth.agent_id, &auth.user_id).await {
+                Ok(true) => {
+                    let row = agent_environments::get(&state.db, &auth.agent_id)
+                        .await
+                        .ok()
+                        .flatten();
+                    view(true, true, row.as_ref(), None, None)
+                }
+                Ok(false) => super::json_error(
+                    StatusCode::CONFLICT,
+                    "environment_conflict",
+                    &t(auth.lang, "agent-environment-error-deleting"),
+                ),
+                Err(error) => {
+                    tracing::warn!(error = %error, "the runner created the environment but its row could not be marked ready");
+                    super::json_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "environment_failed",
+                        &t(auth.lang, "agent-environment-error-failed"),
+                    )
+                }
             }
-            let row = agent_environments::get(&state.db, &auth.agent_id)
-                .await
-                .ok()
-                .flatten();
-            view(true, true, row.as_ref(), None, None)
         }
         Err(error) => {
             if let Err(stored) =
-                agent_environments::mark_failed(&state.db, &auth.agent_id, &error.to_string()).await
+                agent_environments::mark_failed(&state.db, &auth.agent_id, &runner_reason(&error))
+                    .await
             {
                 tracing::warn!(error = %stored, "the environment provisioning failed and its row could not record it");
             }
@@ -323,10 +362,9 @@ pub async fn put_environment(State(state): State<Arc<RamaState>>, req: Request) 
 /// so this is not recorded in the activity log (which tracks what the owner
 /// did to the agent, not where its actor happens to sit).
 pub async fn suspend_environment(State(state): State<Arc<RamaState>>, req: Request) -> Response {
+    // The owner may suspend or delete an existing environment without the
+    // environment permission: only turning one on (PUT) needs it.
     let auth = or_return!(authority(&state, &req, 2).await);
-    if !auth.permitted(&state) {
-        return auth.forbidden();
-    }
     match agent_environments::get(&state.db, &auth.agent_id).await {
         Ok(Some(_)) => {}
         Ok(None) => {
@@ -387,10 +425,9 @@ pub async fn suspend_environment(State(state): State<Arc<RamaState>>, req: Reque
 /// retry rather than believe the environment is gone while its actor — and
 /// everything in it — still exists.
 pub async fn delete_environment(State(state): State<Arc<RamaState>>, req: Request) -> Response {
+    // The owner may delete an existing environment without the
+    // environment permission: only turning one on (PUT) needs it.
     let auth = or_return!(authority(&state, &req, 1).await);
-    if !auth.permitted(&state) {
-        return auth.forbidden();
-    }
     match agent_environments::get(&state.db, &auth.agent_id).await {
         Ok(Some(_)) => {}
         Ok(None) => return super::not_found(t(auth.lang, "agent-environment-error-not-found")),
@@ -440,7 +477,8 @@ pub async fn delete_environment(State(state): State<Arc<RamaState>>, req: Reques
         }
         Err(error) => {
             if let Err(stored) =
-                agent_environments::mark_failed(&state.db, &auth.agent_id, &error.to_string()).await
+                agent_environments::mark_failed(&state.db, &auth.agent_id, &runner_reason(&error))
+                    .await
             {
                 tracing::warn!(error = %stored, "the environment deletion failed and its row could not record it");
             }

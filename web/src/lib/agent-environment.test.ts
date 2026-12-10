@@ -23,13 +23,15 @@ const base: AgentEnvironmentView = {
 	runtime: null
 };
 
-test('the environment tab shows only once the loaded view says permitted', () => {
+test('the environment tab shows for a permitted caller or for an existing environment', () => {
 	assert.equal(environmentTabVisible(null), false);
 	assert.equal(environmentTabVisible(undefined), false);
 	assert.equal(environmentTabVisible({ ...base, permitted: false }), false);
 	assert.equal(environmentTabVisible({ ...base, permitted: true }), true);
 	// A runner without environments keeps the tab: the toggle explains itself.
 	assert.equal(environmentTabVisible({ ...base, permitted: true, available: false, reason: 'no runner' }), true);
+	// An environment that exists stays visible even when the permission was revoked.
+	assert.equal(environmentTabVisible({ ...base, permitted: false, enabled: true, state: 'ready' }), true);
 });
 
 test('the status label follows the runtime state and never invents one', () => {
@@ -53,10 +55,11 @@ test('the status label follows the runtime state and never invents one', () => {
 	assert.deepEqual(environmentStatus({ ...enabled, runtime: { state: 'running' } }, 'suspend'), { key: 'agents-environment-state-running', tone: 'ok' });
 });
 
-test('the toggle is inert without runner support, permission or while busy', () => {
+test('the toggle is inert without runner support or while busy; without the permission only an existing environment can be acted on', () => {
 	assert.equal(environmentToggleDisabled({ ...base }), false);
 	assert.equal(environmentToggleDisabled({ ...base, available: false }), true);
 	assert.equal(environmentToggleDisabled({ ...base, permitted: false }), true);
+	assert.equal(environmentToggleDisabled({ ...base, permitted: false, enabled: true }), false);
 	assert.equal(environmentToggleDisabled({ ...base }, 'enable'), true);
 	assert.equal(environmentToggleDisabled({ ...base }, 'disable'), true);
 	assert.equal(environmentToggleDisabled({ ...base }, 'suspend'), true);
@@ -71,10 +74,10 @@ test('suspend shows only for a running runtime and delete only for an enabled en
 	assert.equal(environmentCanSuspend(enabled), false);
 	assert.equal(environmentCanSuspend({ ...base, runtime: { state: 'running' } }), false);
 	assert.equal(environmentCanSuspend({ ...enabled, available: false, runtime: { state: 'running' } }), false);
-	assert.equal(environmentCanSuspend({ ...enabled, permitted: false, runtime: { state: 'running' } }), false);
+	assert.equal(environmentCanSuspend({ ...enabled, permitted: false, runtime: { state: 'running' } }), true);
 	assert.equal(environmentCanDelete(enabled), true);
 	assert.equal(environmentCanDelete({ ...enabled, available: false }), false);
-	assert.equal(environmentCanDelete({ ...enabled, permitted: false }), false);
+	assert.equal(environmentCanDelete({ ...enabled, permitted: false }), true);
 	assert.equal(environmentCanDelete({ ...base, state: 'failed', error: 'boom' }), false);
 });
 
@@ -83,6 +86,7 @@ test('flipping the toggle turns on directly and turns off only through a confirm
 	assert.equal(environmentToggleIntent({ ...base, enabled: true }, false), 'confirm-disable');
 	assert.equal(environmentToggleIntent({ ...base, available: false }, true), null);
 	assert.equal(environmentToggleIntent({ ...base, permitted: false }, true), null);
+	assert.equal(environmentToggleIntent({ ...base, permitted: false, enabled: true }, false), 'confirm-disable');
 	assert.equal(environmentToggleIntent({ ...base, enabled: true }, true, 'suspend'), null);
 });
 

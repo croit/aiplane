@@ -26,6 +26,10 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 AGENT_PATH = os.path.join(HERE, "sandbox-agent")
+# The workspace operation fixture the Rust tests of the runner also use:
+# one bare operation, exactly what the runner forwards to /workspace.
+ROOT = os.path.dirname(HERE)
+FIXTURE_PATH = os.path.join(ROOT, "crates", "sandbox-runner", "tests", "fixtures", "workspace-operation.json")
 
 # Mirrors shared::sandbox::MAX_RUN_REQUEST_BYTES.
 MAX_BODY = 96 * 1024 * 1024
@@ -43,11 +47,9 @@ def load_agent():
 
 
 def workspace_request(operation):
-    """The runner's `WorkspaceRequest` wrapper: identity plus one operation."""
-    return {
-        "workspace": {"owner_user_id": "person/opaque", "agent_id": AGENT_ID},
-        "operation": operation,
-    }
+    """The bare workspace operation the runner forwards: the runner enforces
+    the identity, so the actor receives the operation alone."""
+    return operation
 
 
 class ServeTest(unittest.TestCase):
@@ -138,7 +140,7 @@ class ServeTest(unittest.TestCase):
         self.assertTrue(payload["error"]["message"], "a message that says what to do")
 
     def workspace_op(self, operation):
-        return self.post("/workspace", workspace_request(operation))
+        return self.post("/workspace", operation)
 
     def write_file(self, path, content):
         status, _, data = self.workspace_op(
@@ -311,22 +313,16 @@ class ServeTest(unittest.TestCase):
         server = self.start_server(page_size=2)
         try:
             for name in ("one", "two", "three"):
-                status, _, data = self.post_to(server, "/workspace", workspace_request(
-                    {
-                        "kind": "write",
-                        "path": name,
-                        "content_b64": base64.b64encode(b"x").decode(),
-                    }
-                ))
+                status, _, data = self.post_to(server, "/workspace", {
+                    "kind": "write",
+                    "path": name,
+                    "content_b64": base64.b64encode(b"x").decode(),
+                })
                 self.assertEqual(status, 204, data)
-            page = json.loads(self.post_to(server, "/workspace", workspace_request(
-                {"kind": "list", "path": "", "after": None}
-            ))[2])
+            page = json.loads(self.post_to(server, "/workspace", {"kind": "list", "path": "", "after": None})[2])
             self.assertEqual([e["name"] for e in page["entries"]], ["one", "three"])
             self.assertEqual(page["next_cursor"], "three")
-            page = json.loads(self.post_to(server, "/workspace", workspace_request(
-                {"kind": "list", "path": "", "after": "three"}
-            ))[2])
+            page = json.loads(self.post_to(server, "/workspace", {"kind": "list", "path": "", "after": "three"})[2])
             self.assertEqual([e["name"] for e in page["entries"]], ["two"])
             self.assertEqual(page["next_cursor"], None)
         finally:
@@ -367,6 +363,16 @@ class ServeTest(unittest.TestCase):
         self.assertEqual(status, 409)
         self.error_envelope(status, data, "conflict", "invalid_request_error")
 
+    def test_the_shared_workspace_operation_fixture_is_accepted(self):
+        with open(FIXTURE_PATH, "r", encoding="utf-8") as handle:
+            fixture = handle.read()
+        status, _, data = self.post("/workspace", fixture.encode("utf-8"))
+        self.assertEqual(status, 200, data)
+        page = json.loads(data)
+        self.assertEqual(page["entries"], [])
+        self.assertEqual(page["next_cursor"], None)
+        self.assertEqual(page["busy"], False)
+
     # -- POST /workspace: read and write ---------------------------------
 
     def test_write_then_read_round_trips_bytes(self):
@@ -375,13 +381,11 @@ class ServeTest(unittest.TestCase):
         self.assertEqual(status, 204, data)
         status, _, data = self.post(
             "/workspace",
-            workspace_request(
-                {
-                    "kind": "write",
-                    "path": "notes/result.bin",
-                    "content_b64": base64.b64encode(payload).decode(),
-                }
-            ),
+            {
+                "kind": "write",
+                "path": "notes/result.bin",
+                "content_b64": base64.b64encode(payload).decode(),
+            },
         )
         self.assertEqual(status, 204, data)
         status, headers, data = self.workspace_op({"kind": "read", "path": "notes/result.bin"})
@@ -521,7 +525,9 @@ class ServeTest(unittest.TestCase):
         self.assertEqual(status, 400)
         self.error_envelope(status, data, "bad_request", "invalid_request_error")
 
-    def test_a_request_without_the_wrapper_is_a_400(self):
+    def test_a_workspace_wrapper_is_refused(self):
+        # The contract is the bare operation: the runner strips the
+        # identity, so a body that still wraps is not an operation.
         for payload in (
             {"operation": {"kind": "read", "path": "x"}},
             {"workspace": {"owner_user_id": "p", "agent_id": AGENT_ID}},

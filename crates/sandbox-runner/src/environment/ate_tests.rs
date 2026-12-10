@@ -1242,7 +1242,8 @@ async fn ensure_creates_an_environment_once_and_a_forward_resumes_it() {
     assert_eq!(runtime.status(&agent("owner")).await.unwrap(), running());
     router.verify().await;
 
-    // Delete removes the policy and the actor; a second delete is harmless.
+    // Delete removes the policy and the actor; a second delete finds the
+    // actor gone and makes no further control calls.
     assert_eq!(
         runtime.delete(&agent("owner")).await.unwrap(),
         super::absent()
@@ -1251,11 +1252,18 @@ async fn ensure_creates_an_environment_once_and_a_forward_resumes_it() {
     assert!(control.policies.lock().unwrap().is_empty());
     let after = counts(&control);
     assert_eq!((after[2], after[3], after[4]), (2, 1, 1));
+    let before = counts(&control);
     assert_eq!(
         runtime.delete(&agent("owner")).await.unwrap(),
         super::absent()
     );
-    assert_eq!(counts(&control)[3], 2);
+    let after = counts(&control);
+    // The actor is already gone, so the second delete only looks it up.
+    assert_eq!(after[0], before[0] + 1);
+    assert_eq!(after[1], before[1]);
+    assert_eq!(after[2], before[2]);
+    assert_eq!(after[3], before[3]);
+    assert_eq!(after[4], before[4]);
     assert_eq!(
         runtime.status(&agent("owner")).await.unwrap(),
         super::absent()

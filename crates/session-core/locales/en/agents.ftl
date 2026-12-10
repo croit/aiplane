@@ -47,6 +47,7 @@ agent-environment-error-unavailable = The sandbox runner does not host agent env
 agent-environment-error-forbidden = You may not use agent environments. Ask your administrator for the Agent environment permission.
 agent-environment-error-not-found = This agent has no environment to remove.
 agent-environment-error-conflict = This agent has no environment to suspend. Turn the environment on first.
+agent-environment-error-deleting = This agent environment is being deleted.
 agent-environment-error-failed = The environment operation failed. Check the sandbox runner and try again.
 
 # The Environment tab of the personal agent editor (docs/agents-environment.md).

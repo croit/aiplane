@@ -366,6 +366,7 @@ export const es: Catalog = {
  "agent-embed-rate-limited": "Está enviando mensajes más rápido de lo que este asistente los acepta. Espere {seconds} segundos y vuelva a intentarlo.",
  "agent-embed-unavailable": "Este asistente no está disponible temporalmente. Inténtelo de nuevo más tarde o utilice las demás opciones de contacto del sitio web.",
  "agent-environment-error-conflict": "Este agente no tiene un entorno que suspender. Activa primero el entorno.",
+ "agent-environment-error-deleting": "Este entorno de agente se está eliminando.",
  "agent-environment-error-failed": "La operación del entorno falló. Revisa el ejecutor de sandbox e inténtalo de nuevo.",
  "agent-environment-error-forbidden": "No puedes usar entornos de agente. Pide el permiso Entorno de agente a tu administrador.",
  "agent-environment-error-not-found": "Este agente no tiene un entorno que eliminar.",
