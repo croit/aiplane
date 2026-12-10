@@ -38,6 +38,32 @@ agent-workspace-error-not-found = No se encontró esta entrada. Recarga el direc
 agent-workspace-error-too-large = El archivo o directorio supera el límite del espacio de trabajo. Usa uno más pequeño.
 agent-workspace-error-invalid = La solicitud no es válida. Comprueba la ruta e inténtalo de nuevo.
 agent-workspace-error-failed = La operación ha fallado. Recarga e inténtalo de nuevo.
+agent-environment-error-unavailable = El ejecutor de sandbox no aloja entornos de agente. Pide a tu administrador que lo configure, o deja el entorno desactivado.
+agent-environment-error-forbidden = No puedes usar entornos de agente. Pide el permiso Entorno de agente a tu administrador.
+agent-environment-error-not-found = Este agente no tiene un entorno que eliminar.
+agent-environment-error-conflict = Este agente no tiene un entorno que suspender. Activa primero el entorno.
+agent-environment-error-deleting = Este entorno de agente se está eliminando.
+agent-environment-error-failed = La operación del entorno falló. Revisa el ejecutor de sandbox e inténtalo de nuevo.
+
+# La pestaña Entorno del editor de agentes personales (docs/agents-environment.md).
+agents-environment-heading = Entorno
+agents-environment-toggle = Entorno persistente
+agents-environment-help = El agente obtiene una máquina persistente propia: archivos, software instalado y procesos en ejecución sobreviven entre turnos. Sin entorno, el agente se ejecuta en un sandbox nuevo en cada turno.
+agents-environment-status = Estado
+agents-environment-state-provisioning = Aprovisionando
+agents-environment-state-running = En ejecución
+agents-environment-state-suspended = Suspendido
+agents-environment-state-failed = Fallido
+agents-environment-state-deleting = Eliminando
+agents-environment-state-absent = Ausente
+agents-environment-status-unknown = Desconocido
+agents-environment-suspend = Suspender ahora
+agents-environment-delete = Eliminar entorno…
+agents-environment-delete-title = ¿Eliminar el entorno?
+agents-environment-delete-warning = El entorno desaparece definitivamente: se pierden todos los archivos, los programas instalados y los procesos en ejecución. No se puede deshacer.
+agents-environment-delete-confirm = Eliminar entorno
+agents-environment-reload = Volver a cargar el entorno
+agents-environment-error-load = No se pudo cargar el estado del entorno. Vuelva a cargarlo e inténtelo de nuevo.
 
 agent-workspace-heading = Espacio de trabajo
 agent-workspace-intro = Los archivos de este espacio de trabajo se conservan entre ejecuciones del agente. Descárguelos para consultarlos.

@@ -4,7 +4,8 @@
 use super::SandboxClient;
 use aiplane_core::server::capped_read::{self, CappedReadError};
 use shared::sandbox::{
-    BrowserControlRequest, BrowserControlResponse, WorkspaceListResponse, WorkspaceOperation,
+    BrowserControlRequest, BrowserControlResponse, EnvironmentOperation, EnvironmentRequest,
+    EnvironmentState, EnvironmentStatus, RunError, WorkspaceListResponse, WorkspaceOperation,
     WorkspaceRequest,
 };
 use std::sync::atomic::Ordering;
@@ -34,6 +35,23 @@ pub enum WorkspaceClientError {
     InvalidRequest,
     #[error("The workspace operation failed. Check runner availability and retry.")]
     Failed,
+    /// The runner answered with an error envelope: the message is the
+    /// runner's own reason, sanitized and length-capped.
+    #[error("{0}")]
+    RunnerMessage(String),
+}
+
+/// The most the runner's error-envelope message may be stored as: one
+/// line of text.
+const MAX_RUNNER_MESSAGE_CHARS: usize = 512;
+
+/// The runner's error-envelope message for the row that stores it:
+/// control characters become spaces, and the result is capped.
+fn runner_message(raw: &str) -> String {
+    raw.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(MAX_RUNNER_MESSAGE_CHARS)
+        .collect()
 }
 
 fn read_error(error: CappedReadError) -> WorkspaceClientError {
@@ -136,6 +154,85 @@ impl SandboxClient {
             _ => Err(WorkspaceClientError::Failed),
         }
     }
+
+    /// Whether this runner can host persistent agent environments, as it
+    /// reported on its latest health probe. `false` for an unreachable or
+    /// environment-less runner, so the option is hidden rather than offered.
+    pub async fn environment_available(&self) -> bool {
+        self.probe_capabilities().await;
+        self.environment.load(Ordering::Acquire)
+    }
+
+    /// Drive one environment operation on the runner (`POST /environment`).
+    ///
+    /// Refuses with [`WorkspaceClientError::Unavailable`] before the call when
+    /// the runner is not configured for environments, mirroring
+    /// [`Self::workspace_operation`]. A success answers an [`EnvironmentStatus`];
+    /// an empty body (a `204` delete or suspend) synthesizes the state the
+    /// operation leaves behind, so every success reads as a status.
+    pub async fn environment(
+        &self,
+        operation: EnvironmentOperation,
+        workspace: shared::sandbox::OwnedAgentWorkspace,
+    ) -> Result<EnvironmentStatus, WorkspaceClientError> {
+        self.probe_capabilities().await;
+        if !self.environment.load(Ordering::Acquire) {
+            return Err(WorkspaceClientError::Unavailable);
+        }
+        let request = EnvironmentRequest {
+            workspace,
+            operation,
+        };
+        let response = self
+            .http
+            .post(format!(
+                "{}/environment",
+                self.cfg.runner_url.trim_end_matches('/')
+            ))
+            .json(&request)
+            .send()
+            .await
+            .map_err(|_| WorkspaceClientError::Unavailable)?;
+        let status = response.status();
+        if !status.is_success() {
+            let body = capped_read::read_capped(response, 16 * 1024)
+                .await
+                .map_err(read_error)?;
+            // `410` means the agent's storage was retired, so the
+            // environment is already gone: the caller treats that as a
+            // completed deletion. A failure keeps the runner's own reason
+            // from its error envelope; refusals keep their status mapping.
+            return Err(match status.as_u16() {
+                400 => WorkspaceClientError::InvalidRequest,
+                404 | 410 => WorkspaceClientError::NotFound,
+                409 => WorkspaceClientError::Conflict,
+                413 => WorkspaceClientError::TooLarge,
+                503 => WorkspaceClientError::Unavailable,
+                _ => match serde_json::from_slice::<RunError>(&body) {
+                    Ok(envelope) => {
+                        WorkspaceClientError::RunnerMessage(runner_message(&envelope.error))
+                    }
+                    Err(_) => WorkspaceClientError::Failed,
+                },
+            });
+        }
+        let bytes = capped_read::read_capped(response, 64 * 1024)
+            .await
+            .map_err(read_error)?;
+        if !bytes.is_empty() {
+            return serde_json::from_slice::<EnvironmentStatus>(&bytes)
+                .map_err(|_| WorkspaceClientError::Failed);
+        }
+        Ok(EnvironmentStatus {
+            state: match operation {
+                EnvironmentOperation::Ensure => EnvironmentState::Provisioning,
+                EnvironmentOperation::Status => EnvironmentState::Absent,
+                EnvironmentOperation::Suspend => EnvironmentState::Suspended,
+                EnvironmentOperation::Delete => EnvironmentState::Absent,
+            },
+            error: None,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -145,7 +242,7 @@ mod tests {
     use aiplane_core::server::config::SandboxConfig;
     use shared::sandbox::{OwnedAgentWorkspace, WorkspaceOperation, WorkspaceRequest};
     use std::sync::Arc;
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{body_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn client(server: &MockServer) -> Arc<SandboxClient> {
@@ -167,6 +264,7 @@ mod tests {
                 agent_id: "00000000-0000-4000-8000-000000000001".into(),
             },
             operation,
+            environment: false,
         }
     }
 
@@ -443,5 +541,173 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+    }
+
+    async fn environment_healthy(server: &MockServer) {
+        Mock::given(method("GET"))
+            .and(path("/healthz"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "status":"ok","workspace":true,"egress":false,"environment":true
+            })))
+            .mount(server)
+            .await;
+    }
+
+    fn owner() -> shared::sandbox::OwnedAgentWorkspace {
+        request(WorkspaceOperation::Retire).workspace
+    }
+
+    #[tokio::test]
+    async fn environment_call_reports_the_runners_status_and_sends_the_exact_request() {
+        let server = MockServer::start().await;
+        environment_healthy(&server).await;
+        Mock::given(method("POST"))
+            .and(path("/environment"))
+            .and(body_json(serde_json::json!({
+                "workspace":{"owner_user_id":"owner","agent_id":"00000000-0000-4000-8000-000000000001"},
+                "operation":"suspend"
+            })))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"state":"suspended"})),
+            )
+            .mount(&server)
+            .await;
+        let status = client(&server)
+            .environment(EnvironmentOperation::Suspend, owner())
+            .await
+            .unwrap();
+        assert_eq!(status.state, EnvironmentState::Suspended);
+    }
+
+    #[tokio::test]
+    async fn environment_call_synthesizes_a_status_from_an_empty_success() {
+        let server = MockServer::start().await;
+        environment_healthy(&server).await;
+        Mock::given(method("POST"))
+            .and(path("/environment"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        let status = client(&server)
+            .environment(EnvironmentOperation::Delete, owner())
+            .await
+            .unwrap();
+        assert_eq!(status.state, EnvironmentState::Absent);
+    }
+
+    #[tokio::test]
+    async fn environment_call_refuses_before_the_runner_without_an_environment_capability() {
+        for health in [
+            serde_json::json!({"status":"ok","workspace":true}),
+            serde_json::json!({"status":"ok","workspace":true,"environment":false}),
+            serde_json::json!({"status":"starting","workspace":true,"environment":true}),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/healthz"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(health))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/environment"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({"state":"running"})),
+                )
+                .mount(&server)
+                .await;
+            assert!(matches!(
+                client(&server)
+                    .environment(EnvironmentOperation::Ensure, owner())
+                    .await,
+                Err(WorkspaceClientError::Unavailable)
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn environment_call_passes_the_runners_error_envelope_message_through() {
+        let server = MockServer::start().await;
+        environment_healthy(&server).await;
+        // The runner's error envelope, as the runner's /environment
+        // failure path writes it.
+        Mock::given(method("POST"))
+            .and(path("/environment"))
+            .respond_with(
+                ResponseTemplate::new(500)
+                    .set_body_string(r#"{"error":"ate rejected the template"}"#),
+            )
+            .mount(&server)
+            .await;
+        let error = client(&server)
+            .environment(EnvironmentOperation::Ensure, owner())
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            WorkspaceClientError::RunnerMessage(ref message)
+                if message == "ate rejected the template"
+        ));
+    }
+
+    #[tokio::test]
+    async fn environment_call_caps_and_sanitizes_the_runners_error_envelope_message() {
+        let server = MockServer::start().await;
+        environment_healthy(&server).await;
+        let long = format!("{}\nsecond line", "y".repeat(600));
+        let body = format!(r#"{{"error":{}}}"#, serde_json::json!(long));
+        Mock::given(method("POST"))
+            .and(path("/environment"))
+            .respond_with(ResponseTemplate::new(500).set_body_string(body))
+            .mount(&server)
+            .await;
+        let error = client(&server)
+            .environment(EnvironmentOperation::Ensure, owner())
+            .await
+            .unwrap_err();
+        match error {
+            WorkspaceClientError::RunnerMessage(message) => {
+                assert!(message.chars().count() <= 512);
+                assert!(!message.contains('\n'));
+            }
+            other => panic!("expected the runner's message, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn environment_call_maps_refusals_without_exposing_runner_body_data() {
+        for (status, kind) in [
+            (404, "not-found"),
+            (409, "conflict"),
+            (503, "unavailable"),
+            (500, "failed"),
+        ] {
+            let server = MockServer::start().await;
+            environment_healthy(&server).await;
+            Mock::given(method("POST"))
+                .and(path("/environment"))
+                .respond_with(
+                    ResponseTemplate::new(status)
+                        .set_body_string(format!("private-token {kind} /host/private/path")),
+                )
+                .mount(&server)
+                .await;
+            let error = client(&server)
+                .environment(EnvironmentOperation::Ensure, owner())
+                .await
+                .unwrap_err();
+            let message = error.to_string();
+            assert!(!message.contains("private-token"));
+            let actual = match error {
+                WorkspaceClientError::NotFound => "not-found",
+                WorkspaceClientError::Conflict => "conflict",
+                WorkspaceClientError::Unavailable => "unavailable",
+                WorkspaceClientError::Failed => "failed",
+                WorkspaceClientError::TooLarge => "too-large",
+                WorkspaceClientError::InvalidRequest => "invalid",
+                WorkspaceClientError::RunnerMessage(_) => "runner-message",
+            };
+            assert_eq!(actual, kind);
+        }
     }
 }

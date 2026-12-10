@@ -329,3 +329,11 @@ activity, tool selection, private chat and background binding checks remain
 in place. Revocation does not deactivate existing agents or stop existing runs;
 execution still checks active state, actual user grants, enabled tools,
 selected agent rules and approvals. See [Agents](personal-agents.md).
+
+Environments are gated separately by `can_use_agent_environment` on a resolved
+gateway group, resolved at the time of each request: administrators and the
+bootstrap admin imply it, fresh groups default to false, and omission from
+`PUT /api/v0/admin/groups` preserves the stored value. `GET /api/v0/me` reports
+the resolved flag. Revoking it does not delete anything — the agent's next tool
+call and Files-tab request simply run in the ordinary per-turn sandbox again.
+See [agent environments](agents-environment.md).

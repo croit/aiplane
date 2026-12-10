@@ -20,7 +20,7 @@ use sqlx::Row;
 
 use super::{DbError, Pool, WriteTx};
 
-const GROUPS_SQL: &str = "SELECT name, description, is_admin, is_default, can_manage_agents, can_manage_personal_agents, priority FROM gateway_groups ORDER BY name";
+const GROUPS_SQL: &str = "SELECT name, description, is_admin, is_default, can_manage_agents, can_manage_personal_agents, can_use_agent_environment, priority FROM gateway_groups ORDER BY name";
 const MAPPINGS_SQL: &str = "SELECT oidc_value, gateway_group FROM oidc_group_mappings";
 const TOOL_GRANTS_SQL: &str = "SELECT gateway_group, tool_id FROM group_tool_grants";
 
@@ -37,6 +37,10 @@ pub struct GroupRow {
     /// `is_admin` implies it; see `Resolver::can_manage_agents`.
     pub can_manage_agents: bool,
     pub can_manage_personal_agents: bool,
+    /// May turn on and use the persistent environment of a personal agent
+    /// (`docs/agents-environment.md`). `is_admin` implies it; see
+    /// `Resolver::can_use_agent_environment`.
+    pub can_use_agent_environment: bool,
 }
 
 /// Everything the [`crate::server::rbac::Resolver`] needs to answer access
@@ -59,6 +63,7 @@ fn map_group(row: &sqlx::sqlite::SqliteRow) -> Result<GroupRow, DbError> {
         is_default: row.try_get::<i64, _>("is_default")? != 0,
         can_manage_agents: row.try_get::<i64, _>("can_manage_agents")? != 0,
         can_manage_personal_agents: row.try_get::<i64, _>("can_manage_personal_agents")? != 0,
+        can_use_agent_environment: row.try_get::<i64, _>("can_use_agent_environment")? != 0,
     })
 }
 
@@ -217,6 +222,26 @@ pub async fn set_can_manage_personal_agents(
 ) -> Result<bool, DbError> {
     let changed = sqlx::query(
         "UPDATE gateway_groups SET can_manage_personal_agents = ?, updated_at = ? WHERE name = ?",
+    )
+    .bind(i64::from(enabled))
+    .bind(Timestamp::now().to_string())
+    .bind(name)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(changed > 0)
+}
+
+/// Set a group's agent-environment capability. Separate from
+/// [`upsert_group`] so a save that does not mention the flag leaves it as it
+/// was. `Ok(false)` when there is no such group.
+pub async fn set_can_use_agent_environment(
+    pool: &Pool,
+    name: &str,
+    enabled: bool,
+) -> Result<bool, DbError> {
+    let changed = sqlx::query(
+        "UPDATE gateway_groups SET can_use_agent_environment = ?, updated_at = ? WHERE name = ?",
     )
     .bind(i64::from(enabled))
     .bind(Timestamp::now().to_string())
@@ -665,6 +690,38 @@ mod tests {
         assert!(!load_snapshot(&pool).await.unwrap().groups[0].can_manage_personal_agents);
         assert!(
             !set_can_manage_personal_agents(&pool, "missing", true)
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn agent_environment_defaults_false_and_survives_an_unrelated_upsert() {
+        let pool = fresh().await;
+        upsert_group(&pool, "hosted", "", false, false)
+            .await
+            .unwrap();
+        let group = &list_groups(&pool).await.unwrap()[0];
+        assert!(!group.can_use_agent_environment);
+        assert!(
+            set_can_use_agent_environment(&pool, "hosted", true)
+                .await
+                .unwrap()
+        );
+        upsert_group(&pool, "hosted", "edited", false, false)
+            .await
+            .unwrap();
+        let group = &list_groups(&pool).await.unwrap()[0];
+        assert!(group.can_use_agent_environment);
+        assert!(load_snapshot(&pool).await.unwrap().groups[0].can_use_agent_environment);
+        assert!(
+            set_can_use_agent_environment(&pool, "hosted", false)
+                .await
+                .unwrap()
+        );
+        assert!(!load_snapshot(&pool).await.unwrap().groups[0].can_use_agent_environment);
+        assert!(
+            !set_can_use_agent_environment(&pool, "missing", true)
                 .await
                 .unwrap()
         );

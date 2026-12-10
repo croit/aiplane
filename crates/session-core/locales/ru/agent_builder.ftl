@@ -17,6 +17,7 @@ agents-tab-memory = Память
 agents-tab-access = Инструменты
 agents-tab-communication = Совместная работа
 agents-tab-workspace = Файлы
+agents-tab-environment = Среда
 agents-tab-automation = Автоматизация
 agents-workspace-tab-help = Откройте рабочую область этого агента, чтобы просматривать файлы и управлять ими.
 agents-workspace-open = Открыть рабочую область

@@ -1185,6 +1185,7 @@ mod tests {
             },
             turn_id: "persisted-turn".into(),
             purpose: shared::sandbox::WorkspacePurpose::Workspace,
+            environment: false,
         });
         assert!(pool.run(&request).await.is_err());
     }
@@ -1229,6 +1230,7 @@ mod tests {
             },
             turn_id: turn.into(),
             purpose,
+            environment: false,
         });
         request
     }
@@ -1755,36 +1757,16 @@ mod tests {
     }
 
     fn cfg(pool_size: usize, max_concurrent: usize, egress: bool) -> Arc<Config> {
-        Arc::new(Config {
-            bind: "127.0.0.1:9000".into(),
-            image: "img".into(),
-            runtime: "runsc".into(),
-            podman: "podman".into(),
-            pool_size,
-            max_concurrent,
-            image_check_secs: 0,
-            default_timeout_secs: 60,
-            max_timeout_secs: 300,
-            memory: "1024m".into(),
-            cpus: "2".into(),
-            pids_limit: 256,
-            work_size: "512m".into(),
-            tmp_size: "512m".into(),
-            work_root: None,
-            max_output_bytes: 1_048_576,
-            egress_network: if egress {
-                "egress".into()
-            } else {
-                String::new()
-            },
-            egress_proxy: if egress {
-                "http://proxy:3128".into()
-            } else {
-                String::new()
-            },
-            lease_ttl_secs: 600,
-            max_leases: 6,
-        })
+        let mut config = Config::for_test();
+        config.pool_size = pool_size;
+        config.max_concurrent = max_concurrent;
+        config.image_check_secs = 0;
+        config.max_output_bytes = 1_048_576;
+        if egress {
+            config.egress_network = "egress".into();
+            config.egress_proxy = "http://proxy:3128".into();
+        }
+        Arc::new(config)
     }
 
     async fn settle_ready(pool: &Arc<Pool>, want: usize) {

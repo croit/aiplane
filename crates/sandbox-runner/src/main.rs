@@ -16,6 +16,7 @@
 
 mod backend;
 mod config;
+mod environment;
 mod isolation;
 mod pool;
 mod process;
@@ -30,6 +31,7 @@ use rama::net::address::SocketAddress;
 
 use crate::backend::{ContainerBackend, LocalBackend, PodmanBackend};
 use crate::config::Config;
+use crate::environment::{Environments, WITHOUT_WORK_ROOT};
 use crate::pool::Pool;
 use crate::server::RunnerState;
 
@@ -123,6 +125,133 @@ async fn main() -> anyhow::Result<()> {
     let addr = SocketAddress::new(sa.ip(), sa.port());
     tracing::info!(bind = %cfg.bind, "listening");
 
-    let state = Arc::new(RunnerState { pool });
+    let environments = environments(&cfg)?;
+    let state = Arc::new(RunnerState { pool, environments });
     server::serve(state, addr).await
+}
+
+/// The runner's agent environments: none when no `ATE_*` variable is set, and
+/// unavailable when the owner record of an environment has no work root.
+fn environments(cfg: &Config) -> anyhow::Result<Environments> {
+    let Some(ate) = cfg
+        .ate()
+        .context("reading the agent environment configuration")?
+    else {
+        return Ok(Environments::unavailable());
+    };
+    let Some(work_root) = cfg.work_root.clone() else {
+        tracing::warn!("{}", WITHOUT_WORK_ROOT);
+        return Ok(Environments::Unavailable(WITHOUT_WORK_ROOT));
+    };
+    let atespace = ate.atespace.clone();
+    let runtime = environment::ate::Ate::new(ate, work_root)
+        .context("building the ate client from the ATE_* configuration")?;
+    // The operator admits this identity at ate-api and at the router.
+    tracing::info!(%atespace, spiffe_id = %runtime.spiffe_id(), "agent environments enabled");
+    Ok(Environments::Available(Arc::new(runtime)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::environment::NOT_CONFIGURED;
+
+    fn configured() -> Config {
+        let mut config = Config::for_test();
+        config.ate_api_url = Some("https://ate-api.example.invalid".into());
+        config.ate_ca_file = Some(config_path("trust-bundle.pem"));
+        config.ate_client_credential_file = Some(config_path("credential-bundle.pem"));
+        config.ate_router_url = Some("http://ate-router.example.invalid".into());
+        config.ate_atespace = Some("aiplane".into());
+        config.ate_environment_image = Some(format!(
+            "ghcr.io/croit/aiplane-sandbox@sha256:{}",
+            "0".repeat(64)
+        ));
+        config.ate_worker_selector = Some("ate.dev/pool=aiplane".into());
+        config.ate_environment_cpu_millicores = Some("2000".into());
+        config.ate_environment_memory_bytes = Some("4294967296".into());
+        config
+    }
+
+    /// A path that does not exist, so that no client is built.
+    fn config_path(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("aiplane-ate-absent-{name}"))
+    }
+
+    /// A trust bundle the runner can read, so that another bundle is what
+    /// stops it. It is never connected to.
+    fn readable_trust_bundle() -> std::path::PathBuf {
+        let mut authority = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        authority.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let certificate = authority
+            .self_signed(&rcgen::KeyPair::generate().unwrap())
+            .unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "aiplane-ate-trust-{}-{}.pem",
+            std::process::id(),
+            line!()
+        ));
+        std::fs::write(&path, certificate.pem()).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_runner_without_ate_variables_hosts_no_environments() {
+        let state = environments(&Config::for_test()).unwrap();
+        assert!(matches!(state, Environments::Unavailable(NOT_CONFIGURED)));
+        assert!(!state.available());
+    }
+
+    #[test]
+    fn a_partly_configured_runner_does_not_start() {
+        let mut config = configured();
+        config.ate_atespace = None;
+        let error = format!(
+            "{:?}",
+            environments(&config)
+                .err()
+                .expect("a partly configured runner does not start")
+        );
+        assert!(error.contains("ATE_ATESPACE"), "{error}");
+    }
+
+    #[test]
+    fn environments_without_a_work_root_are_unavailable_and_say_so() {
+        let mut config = configured();
+        config.work_root = None;
+        let state = environments(&config).unwrap();
+        assert!(matches!(
+            state,
+            Environments::Unavailable(WITHOUT_WORK_ROOT)
+        ));
+        assert!(!state.available());
+    }
+
+    #[test]
+    fn a_ca_bundle_that_cannot_be_read_stops_the_runner() {
+        let mut config = configured();
+        config.work_root = Some(config_path("work"));
+        // The startup report prints the failure with each of its causes.
+        let error = format!(
+            "{:?}",
+            environments(&config)
+                .err()
+                .expect("a runner without a readable CA bundle does not start")
+        );
+        assert!(error.contains("ATE_CA_FILE"), "{error}");
+    }
+
+    #[test]
+    fn a_credential_bundle_that_cannot_be_read_stops_the_runner() {
+        let mut config = configured();
+        config.work_root = Some(config_path("work"));
+        config.ate_ca_file = Some(readable_trust_bundle());
+        let error = format!(
+            "{:?}",
+            environments(&config)
+                .err()
+                .expect("a runner without a readable credential bundle does not start")
+        );
+        assert!(error.contains("ATE_CLIENT_CREDENTIAL_FILE"), "{error}");
+    }
 }

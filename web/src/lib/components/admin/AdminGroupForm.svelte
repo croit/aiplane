@@ -14,6 +14,7 @@
 		is_default: boolean;
 		can_manage_agents: boolean;
 		can_manage_personal_agents: boolean;
+		can_use_agent_environment: boolean;
 		oidc_values: string[];
 		tools: string[];
 		skills: string[];
@@ -53,6 +54,7 @@
 	let isDefault = $state(untrack(() => group?.is_default ?? false));
 	let canManageAgents = $state(untrack(() => group?.can_manage_agents ?? false));
 	let canManagePersonalAgents = $state(untrack(() => group?.can_manage_personal_agents ?? false));
+	let canUseAgentEnvironment = $state(untrack(() => group?.can_use_agent_environment ?? false));
 	let oidcValues = $state<string[]>(untrack(() => group?.oidc_values ?? (seedOidcValue ? [seedOidcValue] : [])));
 	let newOidcValue = $state('');
 	let tools = $state(untrack(() => normalizeSelection(group?.tools ?? [])));
@@ -139,6 +141,7 @@
 				is_default: isDefault,
 				can_manage_agents: canManageAgents,
 				can_manage_personal_agents: canManagePersonalAgents,
+				can_use_agent_environment: canUseAgentEnvironment,
 				oidc_values: oidcValues,
 				tools,
 				skills
@@ -151,6 +154,7 @@
 				isDefault = false;
 				canManageAgents = false;
 				canManagePersonalAgents = false;
+				canUseAgentEnvironment = false;
 				oidcValues = [];
 				newOidcValue = '';
 				tools = [];
@@ -199,9 +203,18 @@
 					{/if}
 					<span>{t('groups-field-manage-personal-agents')}</span>
 				</label>
+				<label class="label cursor-pointer justify-start gap-2" title={t('groups-field-use-agent-environment-help')}>
+					{#if isAdmin}
+						<input type="checkbox" class="checkbox checkbox-sm" checked disabled />
+					{:else}
+						<input type="checkbox" class="checkbox checkbox-sm" bind:checked={canUseAgentEnvironment} />
+					{/if}
+					<span>{t('groups-field-use-agent-environment')}</span>
+				</label>
 			</div>
 			<span class="-mt-2 text-xs text-base-content/60">{t('groups-field-manage-agents-help')}</span>
 			<span class="-mt-2 text-xs text-base-content/60">{t('groups-field-manage-personal-agents-help')}</span>
+			<span class="-mt-2 text-xs text-base-content/60">{t('groups-field-use-agent-environment-help')}</span>
 			<div class="flex flex-col gap-2">
 				<span class="label-text text-xs">{t('groups-field-oidc')}</span>
 				<SearchableSelect multiple bind:values={oidcValues} options={oidcOptions} ariaLabel={t('groups-field-oidc')} summary={oidcSummary} placeholder={t('groups-oidc-none')} />

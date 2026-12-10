@@ -501,6 +501,11 @@ sources = ["clients/**/*.js"]
 dir = "{{ config_root }}"
 run = "node --test 'clients/**/*.test.js'"
 
+[tasks.test-sandbox-agent]
+description = "Unit-test the in-image `sandbox-agent` (Python stdlib unittest, no container): the stdin job contract the runner pipes over `podman exec`, and the `serve` HTTP mode a persistent agent environment listens on — endpoints, error envelope, workspace path rules, busy semantics. Loads the extension-less agent by path and runs the real server in-process on port 0, so it needs only python3."
+dir = "{{ config_root }}"
+run = "python3 -I -m unittest discover -s sandbox-image -p 'test_*.py' -v"
+
 [tasks.lint]
 description = "Clippy + rustfmt + svelte-check."
 depends = ["check-web"]
@@ -597,7 +602,7 @@ depends = ["lint", "test", "test-web", "test-extension", "test-clients", "build"
 
 [tasks.verify]
 description = "The local pre-push gate: lint + Rust tests + SPA checks and build. Same checks as `ci` minus the release build — nothing in `ci` catches a compile error that `test` doesn't, and the release build is a THIRD full compile of the workspace (dev for clippy, test for nextest, release for the binary). Run this once before pushing; use `test-crate` / `lint-crate` while iterating."
-depends = ["lint", "test", "test-web", "test-extension", "test-clients", "build-web", "parity-gap"]
+depends = ["lint", "test", "test-web", "test-extension", "test-clients", "test-sandbox-agent", "build-web", "parity-gap"]
 
 [tasks.guard]
 description = "Run one local command under a resident-memory ceiling (32 GiB by default, MEMORY_LIMIT_GB overrides). macOS cannot enforce RLIMIT_AS/RSS, so the wrapper measures the command's process group and stops it before the host runs out of memory. Every local build, lint, test or browser job goes through this."

@@ -375,6 +375,22 @@ pub fn router(state: Arc<RamaState>) -> Router<Arc<RamaState>, Endpoint> {
             pages::json_agent_workspace::entry_delete,
         )
         .with_get(
+            "/api/v0/agents/{id}/environment",
+            pages::json_agent_environment::get_environment,
+        )
+        .with_put(
+            "/api/v0/agents/{id}/environment",
+            pages::json_agent_environment::put_environment,
+        )
+        .with_post(
+            "/api/v0/agents/{id}/environment/suspend",
+            pages::json_agent_environment::suspend_environment,
+        )
+        .with_delete(
+            "/api/v0/agents/{id}/environment",
+            pages::json_agent_environment::delete_environment,
+        )
+        .with_get(
             "/api/v0/agents/{id}/profile",
             pages::json_owned_agents::profile_get,
         )

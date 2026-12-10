@@ -437,7 +437,9 @@ fn client_error(
         Error::InvalidRequest | Error::NotFound => {
             (StatusCode::BAD_REQUEST, "agent-workspace-error-invalid")
         }
-        Error::Failed => (StatusCode::BAD_GATEWAY, "agent-workspace-error-failed"),
+        Error::Failed | Error::RunnerMessage(_) => {
+            (StatusCode::BAD_GATEWAY, "agent-workspace-error-failed")
+        }
     };
     json_error(status, "browser_control_failed", &t(lang, key))
 }

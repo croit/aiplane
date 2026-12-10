@@ -200,7 +200,7 @@ export interface AgentProfile {
 
 export type AgentProfileBody = Pick<AgentProfile, 'revision' | 'display' | 'description' | 'task' | 'tone' | 'topics'>;
 
-export type AgentDetailTab = 'task' | 'tools' | 'memory' | 'activity' | 'communication' | 'workspace' | 'automation';
+export type AgentDetailTab = 'task' | 'tools' | 'memory' | 'activity' | 'communication' | 'workspace' | 'environment' | 'automation';
 
 /** Each tab of a personal agent's editor with its label key. */
 export const AGENT_DETAIL_TABS: Record<AgentDetailTab, string> = {
@@ -210,16 +210,22 @@ export const AGENT_DETAIL_TABS: Record<AgentDetailTab, string> = {
 	activity: 'agents-tab-activity',
 	communication: 'agents-tab-communication',
 	workspace: 'agents-tab-workspace',
+	environment: 'agents-tab-environment',
 	automation: 'agents-tab-automation'
 };
 
 /**
  * The tabs a viewer gets: the owner every one; an admin changing another
  * user's personal agent only its settings, never its memory, activity,
- * files, collaboration or automation.
+ * environment, files, collaboration or automation. The environment tab
+ * appears only once a loaded `GET …/environment` says `permitted`
+ * (`environmentTabVisible`), so the list follows the actual permission.
  */
-export function agentDetailTabs(owner: boolean): AgentDetailTab[] {
-	return owner ? (Object.keys(AGENT_DETAIL_TABS) as AgentDetailTab[]) : ['task', 'tools'];
+export function agentDetailTabs(owner: boolean, environmentVisible = false): AgentDetailTab[] {
+	if (!owner) return ['task', 'tools'];
+	return (Object.keys(AGENT_DETAIL_TABS) as AgentDetailTab[]).filter(
+		(tab) => tab !== 'environment' || environmentVisible
+	);
 }
 
 /** Topics as typed: one per line or separated by commas, blanks dropped. */

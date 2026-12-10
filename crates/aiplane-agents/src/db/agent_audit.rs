@@ -94,6 +94,11 @@ pub enum AuditKind {
     AgentStateChanged,
     PersonalAgentDelegationChanged,
     PersonalAgentSessionStarted,
+    /// The owner turned on a persistent environment for a personal agent
+    /// (`docs/agents-environment.md`).
+    AgentEnvironmentEnabled,
+    /// The owner deleted a personal agent's persistent environment.
+    AgentEnvironmentDeleted,
     /// A manager asked the prompt assistant to suggest a setup or improve a
     /// text: who, the scenario or text, pool, model, token counts, and
     /// which steps were offered or dropped. Nothing it suggests is applied.
@@ -179,6 +184,8 @@ impl AuditKind {
         Self::AgentStateChanged,
         Self::PersonalAgentDelegationChanged,
         Self::PersonalAgentSessionStarted,
+        Self::AgentEnvironmentEnabled,
+        Self::AgentEnvironmentDeleted,
         Self::AssistSuggested,
         Self::EmbedKeyCreated,
         Self::EmbedKeyRevoked,
@@ -235,6 +242,8 @@ impl AuditKind {
             Self::AgentStateChanged => "agent_state_changed",
             Self::PersonalAgentDelegationChanged => "personal_agent_delegation_changed",
             Self::PersonalAgentSessionStarted => "personal_agent_session_started",
+            Self::AgentEnvironmentEnabled => "agent_environment_enabled",
+            Self::AgentEnvironmentDeleted => "agent_environment_deleted",
             Self::AssistSuggested => "assist_suggested",
             Self::EmbedKeyCreated => "embed_key_created",
             Self::EmbedKeyRevoked => "embed_key_revoked",

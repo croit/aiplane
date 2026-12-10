@@ -38,6 +38,32 @@ agent-workspace-error-not-found = Dieser Eintrag wurde nicht gefunden. Lade das 
 agent-workspace-error-too-large = Die Datei oder das Verzeichnis überschreitet das Speicherlimit. Verwende eine kleinere Datei oder ein kleineres Verzeichnis.
 agent-workspace-error-invalid = Die Anfrage ist ungültig. Prüfe den Pfad und versuche es erneut.
 agent-workspace-error-failed = Die Aktion im Arbeitsbereich ist fehlgeschlagen. Lade ihn neu und versuche es erneut.
+agent-environment-error-unavailable = Der Sandbox-Runner bietet keine Agenten-Umgebungen. Bitten Sie Ihre Administration um die Einrichtung, oder lassen Sie die Umgebung aus.
+agent-environment-error-forbidden = Sie dürfen keine Agenten-Umgebungen nutzen. Bitten Sie Ihre Administration um die Berechtigung Agenten-Umgebung.
+agent-environment-error-not-found = Dieser Agent hat keine Umgebung zum Entfernen.
+agent-environment-error-conflict = Dieser Agent hat keine Umgebung zum Anhalten. Schalte die Umgebung zuerst ein.
+agent-environment-error-deleting = Diese Agenten-Umgebung wird gelöscht.
+agent-environment-error-failed = Die Umgebungoperation ist fehlgeschlagen. Prüfen Sie den Sandbox-Runner und versuchen Sie es erneut.
+
+# Der Tab „Umgebung“ im Editor persönlicher Agenten (docs/agents-environment.md).
+agents-environment-heading = Umgebung
+agents-environment-toggle = Dauerhafte Umgebung
+agents-environment-help = Der Agent erhält einen eigenen dauerhaften Rechner: Dateien, installierte Software und laufende Prozesse bleiben über Turns hinweg erhalten. Ohne Umgebung läuft der Agent jeden Turn in einer frischen Sandbox.
+agents-environment-status = Status
+agents-environment-state-provisioning = Wird bereitgestellt
+agents-environment-state-running = Läuft
+agents-environment-state-suspended = Angehalten
+agents-environment-state-failed = Fehlgeschlagen
+agents-environment-state-deleting = Wird gelöscht
+agents-environment-state-absent = Nicht vorhanden
+agents-environment-status-unknown = Unbekannt
+agents-environment-suspend = Jetzt anhalten
+agents-environment-delete = Umgebung löschen…
+agents-environment-delete-title = Umgebung löschen?
+agents-environment-delete-warning = Die Umgebung wird endgültig entfernt: Alle Dateien, installierte Programme und laufende Prozesse darin gehen verloren. Das lässt sich nicht rückgängig machen.
+agents-environment-delete-confirm = Umgebung löschen
+agents-environment-reload = Umgebung neu laden
+agents-environment-error-load = Der Status der Umgebung konnte nicht geladen werden. Laden Sie ihn neu und versuchen Sie es erneut.
 
 agent-workspace-heading = Arbeitsbereich
 agent-workspace-intro = Dateien in diesem Arbeitsbereich bleiben über Agenten-Ausführungen hinweg erhalten. Lade Dateien herunter, um sie anzusehen.

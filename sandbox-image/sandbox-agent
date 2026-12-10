@@ -4,11 +4,20 @@
 #
 # In-image job marshaller for the croit AIplane sandbox.
 #
-# The `sandbox-runner` service pipes a RunRequest (JSON) to this program's
-# stdin via `podman exec -i <container> /usr/local/bin/sandbox-agent`, and
-# reads a RunResponse (JSON) back on stdout. All file I/O, code execution,
-# the inner timeout, and artifact collection happen here, inside the
-# MicroVM — the runner stays a thin orchestrator.
+# Two modes, one job implementation (`run_job`):
+#
+#   (no arguments)          stdin job mode: the `sandbox-runner` pipes one
+#                           RunRequest (JSON) in via `podman exec -i
+#                           <container> /usr/local/bin/sandbox-agent`, reads one
+#                           RunResponse (JSON) back on stdout, and this process
+#                           exits.
+#   serve [--port N]        long-running HTTP mode, for a persistent agent
+#                           environment (docs/agents-environment.md): GET
+#                           /healthz, POST /run, POST /workspace.
+#
+# Either way all file I/O, code execution, the inner timeout and artifact
+# collection happen here, inside the MicroVM — the runner stays a thin
+# orchestrator.
 #
 # Contract (shared::sandbox):
 #   in : {"language":"python"|"bash","code":str,
@@ -19,6 +28,7 @@
 #         "duration_ms":int,"timed_out":bool,"output_truncated":bool}
 
 import base64
+import errno
 import json
 import os
 import shutil
@@ -26,11 +36,17 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import count
 
 # `/work` in the container image; overridden to a temp dir by the runner's
-# dev-only LocalBackend, which runs this agent directly on the host.
+# dev-only LocalBackend, which runs this agent directly on the host. In serve
+# mode this is only the root that per-request scratch dirs are created under.
 WORK = os.environ.get("SANDBOX_AGENT_WORK", "/work")
+# Serve mode: the environment's persistent workspace root.
+WORKSPACE = os.environ.get("SANDBOX_AGENT_WORKSPACE", "/workspace")
 DEFAULT_TIMEOUT = 60
 # Stdout/stderr are also clamped by the runner; this is a first-line guard
 # so a runaway job can't OOM the agent building a giant string.
@@ -50,6 +66,7 @@ MAX_ARTIFACT = int(os.environ.get("SANDBOX_MAX_ARTIFACT_BYTES", 64 * 1024 * 1024
 # file; the runner reads it back in sub-cap chunks (see backend.rs
 # `read_spill`). Smaller responses go inline on stdout as before — which also
 # keeps the wire compatible with a runner that predates the spill protocol.
+# Stdin mode only: a serve-mode response goes over a socket, not an exec pipe.
 SPILL_THRESHOLD = 60 * 1024
 # Above this, the full stream is also saved as a downloadable artifact, so the
 # gateway can return a small preview + a `full_output_ref` (pointers-as-context)
@@ -71,6 +88,16 @@ SKIP_DIRS = frozenset({"node_modules", "__pycache__", "site-packages", "venv"})
 # rather than silent.
 MAX_WALK_DEPTH = 8
 MAX_ARTIFACTS = 64
+# Serve mode's body cap, mirroring shared::sandbox::MAX_RUN_REQUEST_BYTES: the
+# gateway's staging budget once base64 has inflated it.
+MAX_REQUEST_BYTES = 96 * 1024 * 1024
+# Serve mode's per-file cap in both directions, mirroring
+# shared::sandbox::STAGE_TOTAL_MAX_BYTES.
+MAX_WORKSPACE_FILE_BYTES = 50 * 1024 * 1024
+# Serve mode's listing rules, mirroring workspace.rs: a page of 100 entries and
+# a scan budget past which a directory is refused rather than walked.
+WORKSPACE_PAGE_SIZE = 100
+WORKSPACE_SCAN_LIMIT = 10_000
 
 MIME = {
     "pdf": "application/pdf",
@@ -94,6 +121,10 @@ MIME = {
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 }
+
+# Temp-file counter for workspace writes, so concurrent writers in one process
+# never choose the same name.
+NEXT_TEMP = count(1)
 
 
 def mime_for(name):
@@ -195,7 +226,7 @@ def flat_name(rel, used):
         n += 1
 
 
-def link_flat(src, name):
+def link_flat(src, name, workdir):
     """Give the runner a top-level plain name for a file produced in a
     subdirectory, without moving the file.
 
@@ -211,7 +242,7 @@ def link_flat(src, name):
     be swapped between the `S_ISREG` check in `walk_files` and the link.
     Returns False if neither the link nor a copy fallback works, in which case
     the caller drops the file rather than reporting a name that won't read."""
-    dst = os.path.join(WORK, name)
+    dst = os.path.join(workdir, name)
     try:
         if os.path.lexists(dst):
             os.remove(dst)
@@ -260,28 +291,71 @@ def fail(msg, code=2):
     sys.exit(0)
 
 
-def main():
-    try:
-        req = json.load(sys.stdin)
-    except Exception as e:  # noqa: BLE001
-        # Intentionally broad: any malformed stdin (bad JSON, wrong type, empty
-        # pipe, decode error) should exit with one clean "bad request" message
-        # rather than a traceback. fail() exits, so nothing leaks past here.
-        fail(f"sandbox-agent: bad request json: {e}")
+class JobRejected(Exception):
+    """A RunRequest that cannot be honored at all: a wrong-typed field, an
+    unsafe input filename, undecodable base64, an unsupported language. Stdin
+    mode answers it as `fail()` with `exit_code: 2`; serve mode as a 400
+    envelope. Same cause, one exception, neither mode duplicating the other's
+    answer."""
 
+
+def validate_run_request(req):
+    """Check the fields this program acts on before anything touches the
+    filesystem. Unknown fields are left alone: they belong to the runner, which
+    has already decoded them into its own typed request."""
+    if not isinstance(req, dict):
+        raise JobRejected("sandbox-agent: bad request json: expected a JSON object")
+    for field, expected in (
+        ("language", str),
+        ("code", str),
+        ("files", list),
+        ("timeout_secs", int),
+    ):
+        value = req.get(field)
+        if value is None:
+            continue
+        # bool is a subclass of int, and `true` is not a timeout.
+        if isinstance(value, bool) or not isinstance(value, expected):
+            raise JobRejected(
+                f"sandbox-agent: bad request json: {field} must be a "
+                f"{expected.__name__}, not a {type(value).__name__}"
+            )
+    for item in req.get("files") or []:
+        if not isinstance(item, dict):
+            raise JobRejected(
+                "sandbox-agent: bad request json: each input file must be an object"
+            )
+        for field in ("name", "content_b64"):
+            value = item.get(field)
+            if value is not None and not isinstance(value, str):
+                raise JobRejected(
+                    f"sandbox-agent: bad request json: file {field} must be a string"
+                )
+
+
+def run_job(req, workdir, inplace=False):
+    """One RunRequest to the RunResponse dict.
+
+    `workdir` is the job's own directory: its cwd, its `HOME`, and the root the
+    produced-file walk starts from. Stdin mode passes WORK (the runner's
+    container-mount target or the LocalBackend's temp dir); serve mode passes a
+    fresh scratch dir, so a persistent environment never accumulates a previous
+    job's output. `inplace` reports artifact metadata without the bytes, because
+    the caller can read the files itself."""
+    validate_run_request(req)
     language = req.get("language")
     code = req.get("code", "")
     files = req.get("files") or []
     timeout = req.get("timeout_secs") or DEFAULT_TIMEOUT
 
-    os.makedirs(WORK, exist_ok=True)
+    os.makedirs(workdir, exist_ok=True)
     # Materialize input files and remember them so they're not mistaken for
     # produced artifacts.
     inputs = set()
     for f in files:
         name = f.get("name", "")
         if not safe_name(name):
-            fail(f"sandbox-agent: unsafe input filename {name!r}")
+            raise JobRejected(f"sandbox-agent: unsafe input filename {name!r}")
         try:
             # validate=False: the encoder is our own gateway, and it may wrap
             # long payloads with newlines. Discarding non-alphabet chars matches
@@ -289,29 +363,29 @@ def main():
             # is), so strict validation would only reject legitimate input.
             data = base64.b64decode(f.get("content_b64", ""), validate=False)
         except Exception as e:  # noqa: BLE001
-            # Broad on purpose: any decode failure becomes one clean error via
-            # fail() (which exits) instead of a traceback.
-            fail(f"sandbox-agent: bad base64 for {name!r}: {e}")
-        with open(os.path.join(WORK, name), "wb") as fh:
+            # Broad on purpose: any decode failure is one clean rejection rather
+            # than a traceback.
+            raise JobRejected(f"sandbox-agent: bad base64 for {name!r}: {e}") from None
+        with open(os.path.join(workdir, name), "wb") as fh:
             fh.write(data)
         inputs.add(name)
 
-    # Snapshot /work AFTER staging inputs but BEFORE running the job, so we can
-    # later collect only what this call produced. On a reused container this
+    # Snapshot the workdir AFTER staging inputs but BEFORE running the job, so we
+    # can later collect only what this call produced. On a reused container this
     # excludes leftovers from earlier calls in the turn; on a fresh one it's
     # just the inputs (so nothing changes for the single-use path).
-    baseline = snapshot(WORK)
+    baseline = snapshot(workdir)
 
     # Build the command. The script body goes to a UNIQUE temp file (not a
     # fixed path) so concurrent jobs that share a /tmp — e.g. the dev
     # local-unsafe backend — never clobber each other's code; and it lives
-    # outside /work so it isn't collected as an artifact. Run with cwd=/work.
+    # outside the workdir so it isn't collected as an artifact.
     if language == "python":
         suffix, interp = ".py", "python3"
     elif language == "bash":
         suffix, interp = ".sh", "bash"
     else:
-        fail(f"sandbox-agent: unsupported language {language!r}")
+        raise JobRejected(f"sandbox-agent: unsupported language {language!r}")
     fd, script = tempfile.mkstemp(prefix="sandbox_main_", suffix=suffix)
     with os.fdopen(fd, "w") as fh:
         fh.write(code)
@@ -322,11 +396,11 @@ def main():
     try:
         proc = subprocess.run(
             argv,
-            cwd=WORK,
+            cwd=workdir,
             # HOME on the writable workdir so tools that need a profile dir
             # (LibreOffice, matplotlib, etc.) work under the read-only rootfs.
-            # WORK is unique per job, so concurrent jobs don't share a profile.
-            env={**os.environ, "HOME": WORK},
+            # The workdir is unique per job, so concurrent jobs don't share a profile.
+            env={**os.environ, "HOME": workdir},
             stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=timeout,
@@ -364,13 +438,13 @@ def main():
     # carry one from an earlier call in the turn) so we never deliver a stale
     # stream — the delta collection below then treats the rewrite as produced.
     for full_bytes, fname in ((out, "stdout.txt"), (errb, "stderr.txt")):
-        fpath = os.path.join(WORK, fname)
+        fpath = os.path.join(workdir, fname)
         if len(full_bytes) > PRESERVE_THRESHOLD:
             with open(fpath, "wb") as fh:
                 fh.write(full_bytes)
 
-    # Collect produced files: anything under /work that isn't an input and that
-    # THIS call created or modified (i.e. changed vs the pre-run snapshot).
+    # Collect produced files: anything under the workdir that isn't an input and
+    # that THIS call created or modified (i.e. changed vs the pre-run snapshot).
     # The snapshot diff is what keeps a reused container from re-delivering
     # earlier calls' outputs; on a fresh container everything is new, so this
     # is the same set as before.
@@ -378,7 +452,7 @@ def main():
     # Materialized before the loop because the INPLACE branch creates hard links
     # at the root as it goes, and those must not be picked up as output of this
     # same call.
-    produced = list(walk_files(WORK))
+    produced = list(walk_files(workdir))
     artifacts = []
     artifacts_truncated = False
     # Seeded with the input names so a flattened subdirectory file can never
@@ -392,15 +466,15 @@ def main():
         size = st.st_size
         # An empty file is never interesting; the size cap only applies when we
         # are the ones carrying the bytes.
-        if size == 0 or (not INPLACE_ARTIFACTS and size > MAX_ARTIFACT):
+        if size == 0 or (not inplace and size > MAX_ARTIFACT):
             continue
         if len(artifacts) >= MAX_ARTIFACTS:
             artifacts_truncated = True
             break
         name = flat_name(rel, used_names)
-        if INPLACE_ARTIFACTS:
+        if inplace:
             content = ""
-            if name != rel and not link_flat(path, name):
+            if name != rel and not link_flat(path, name, workdir):
                 continue
         else:
             with open(path, "rb") as fh:
@@ -415,18 +489,801 @@ def main():
             entry["path"] = rel
         artifacts.append(entry)
 
-    emit(
-        {
-            "exit_code": exit_code,
-            "stdout": stdout,
-            "stderr": stderr,
-            "artifacts": artifacts,
-            "duration_ms": duration_ms,
-            "timed_out": timed_out,
-            "output_truncated": truncated,
-            "artifacts_truncated": artifacts_truncated,
-        }
+    return {
+        "exit_code": exit_code,
+        "stdout": stdout,
+        "stderr": stderr,
+        "artifacts": artifacts,
+        "duration_ms": duration_ms,
+        "timed_out": timed_out,
+        "output_truncated": truncated,
+        "artifacts_truncated": artifacts_truncated,
+    }
+
+
+def run_stdin_job():
+    """stdin job mode: one RunRequest in, one RunResponse out, then exit."""
+    try:
+        req = json.load(sys.stdin)
+    except Exception as e:  # noqa: BLE001
+        # Intentionally broad: any malformed stdin (bad JSON, wrong type, empty
+        # pipe, decode error) should exit with one clean "bad request" message
+        # rather than a traceback. fail() exits, so nothing leaks past here.
+        fail(f"sandbox-agent: bad request json: {e}")
+    try:
+        resp = run_job(req, WORK, inplace=INPLACE_ARTIFACTS)
+    except JobRejected as e:
+        fail(str(e))
+    emit(resp)
+
+
+# --------------------------------------------------------------------------
+# Serve mode — `sandbox-agent serve`, docs/agents-environment.md
+# --------------------------------------------------------------------------
+
+
+class ApiError(Exception):
+    """A refusal to answer: the HTTP status to send, a snake_case reason code,
+    and a message naming the attempt, the cause and the next step. Every
+    non-2xx leaves this program as that envelope, so a caller can branch on
+    `code` without parsing prose."""
+
+    def __init__(self, status, code, message):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.message = message
+
+
+def format_modified_at(st):
+    """`%Y-%m-%dT%H:%M:%SZ` in UTC, or None for a timestamp that cannot be read."""
+    try:
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(st.st_mtime))
+    except (ValueError, OSError, OverflowError):
+        return None
+
+
+class Workspace:
+    """WorkspaceOperations applied under the environment's `/workspace`,
+    mirroring the runner's `sandbox-runner::workspace`: the same path rules, the
+    same walk from one held directory fd with `O_NOFOLLOW` on every component,
+    the same kinds accepted, the same page size and scan budget, and the same
+    status for the same failure.
+
+    Two things are deliberately NOT mirrored, and both are said so in the error
+    rather than papered over. The runner's owner manifests and private-mode
+    checks have no equivalent here: `/workspace` is a plain directory of an
+    environment that is already one owner's, and the actor cannot re-derive
+    ownership from inside it. And `retire` is refused, because retirement is a
+    lifecycle decision over the runner's storage layout (see server.rs) — the
+    actor's version of it is deleting the environment.
+
+    Rejections are `ApiError`, which the handler turns into the envelope."""
+
+    MAX_PATH_BYTES = 4096
+    MAX_COMPONENTS = 32
+
+    def __init__(self, root, run_lock, max_file_bytes=MAX_WORKSPACE_FILE_BYTES,
+                 scan_limit=WORKSPACE_SCAN_LIMIT, page_size=WORKSPACE_PAGE_SIZE):
+        self.root = root
+        self.run_lock = run_lock
+        self.max_file_bytes = max_file_bytes
+        self.scan_limit = scan_limit
+        self.page_size = page_size
+
+    # -- the path rules, mirroring workspace.rs `components` -------------
+
+    def components(self, path, operation, allow_root=False):
+        if not isinstance(path, str):
+            raise ApiError(
+                400, "bad_request", f"workspace {operation} path must be a string"
+            )
+        if "\0" in path or len(path.encode("utf-8")) > self.MAX_PATH_BYTES:
+            raise ApiError(
+                400,
+                "bad_request",
+                f"workspace {operation} path is invalid: empty, NUL-containing or "
+                "overlong; use a relative UTF-8 path within the workspace",
+            )
+        if path == "":
+            if allow_root:
+                return []
+            raise ApiError(
+                400,
+                "bad_request",
+                f"workspace {operation} needs a path; the workspace root itself is not "
+                "a file",
+            )
+        parts = path.split("/")
+        if (
+            len(parts) > self.MAX_COMPONENTS
+            or any(part == "" or part == "." or part == ".." for part in parts)
+        ):
+            raise ApiError(
+                400,
+                "bad_request",
+                f"workspace {operation} path is invalid: invalid path component or "
+                "excessive depth; use a relative UTF-8 path within the workspace",
+            )
+        return parts
+
+    # -- the walk --------------------------------------------------------
+
+    DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+    def descend(self, parts, operation):
+        """The fd of the directory holding the target, opened one `O_NOFOLLOW`
+        component at a time from the workspace root, plus the root fd to close
+        with it. `(root, root)` for the workspace root itself."""
+        try:
+            root = os.open(self.root, self.DIRECTORY_FLAGS)
+        except OSError as e:
+            raise ApiError(
+                503,
+                "unavailable",
+                f"workspace {operation} could not open {self.root}: "
+                f"{os.strerror(e.errno) if e.errno else e}; start a turn in the "
+                "environment so its workspace exists",
+            ) from None
+        current = root
+        try:
+            for part in parts:
+                try:
+                    nxt = os.open(part, self.DIRECTORY_FLAGS, dir_fd=current)
+                except OSError as e:
+                    raise self.io_error(e, operation, part) from None
+                if current != root:
+                    os.close(current)
+                current = nxt
+        except Exception:
+            if current != root:
+                os.close(current)
+            os.close(root)
+            raise
+        return current, root
+
+    @staticmethod
+    def close_chain(directory, root):
+        os.close(directory)
+        if root != directory:
+            os.close(root)
+
+    def io_error(self, error, operation, subject):
+        """errno → status, mirroring server.rs's mapping of `WorkspaceError`."""
+        code = error.errno
+        if code == errno.ENOENT:
+            return ApiError(
+                404,
+                "not_found",
+                f"workspace {operation}: no such file or directory at {subject!r}; "
+                "list the parent directory to see what is there",
+            )
+        if code in (errno.EEXIST, errno.ENOTEMPTY, errno.ENOTDIR, errno.ELOOP, errno.EISDIR):
+            reason = {
+                errno.EEXIST: "the name already exists",
+                errno.ENOTEMPTY: "the directory is not empty",
+                errno.ENOTDIR: "a path component is a file, not a directory",
+                errno.ELOOP: "the path goes through a symlink",
+                errno.EISDIR: "the name is a directory, not a file",
+            }.get(code, os.strerror(code) if code else str(error))
+            return ApiError(
+                409,
+                "conflict",
+                f"workspace {operation} refused for {subject!r}: {reason}; remove what "
+                "is there first, or choose another name",
+            )
+        return ApiError(
+            503,
+            "unavailable",
+            f"workspace {operation} failed for {subject!r}: "
+            f"{os.strerror(code) if code else error}; retry after checking the "
+            "environment's storage",
+        )
+
+    def sync(self, directory):
+        """Persist a directory entry after mutating it, best effort: not every
+        platform lets a read-only directory fd be fsynced."""
+        try:
+            os.fsync(directory)
+        except OSError:
+            pass
+
+    # -- busy ------------------------------------------------------------
+
+    def busy(self):
+        """Whether a /run holds the environment right now, checked without
+        waiting. Read-only operations still answer while busy — that is how the
+        Files tab shows what a running turn has already produced."""
+        if self.run_lock.acquire(blocking=False):
+            self.run_lock.release()
+            return False
+        return True
+
+    def refuse_when_busy(self, operation):
+        if self.busy():
+            raise ApiError(
+                409,
+                "conflict",
+                f"workspace {operation} refused: the agent computer is in use. Finish "
+                "or stop its current turn before changing files.",
+            )
+
+    # -- the operations --------------------------------------------------
+
+    def list(self, path, after):
+        if after is not None and len(self.components(after, "list cursor")) != 1:
+            raise ApiError(
+                400,
+                "bad_request",
+                "workspace list cursor is not a filename; pass the previous page's "
+                "next_cursor unchanged",
+            )
+        directory, root = self.descend(self.components(path, "list", allow_root=True), "list")
+        try:
+            names = sorted(os.listdir(directory))
+            if len(names) > self.scan_limit:
+                raise ApiError(
+                    503,
+                    "unavailable",
+                    f"workspace list refused: the directory holds more than "
+                    f"{self.scan_limit} entries; split it into smaller directories",
+                )
+            matched = []
+            for name in names:
+                try:
+                    name.encode("utf-8")  # a non-UTF-8 name carries surrogates
+                except UnicodeEncodeError:
+                    raise ApiError(
+                        409,
+                        "conflict",
+                        f"workspace list refused: {name!r} is not a UTF-8 name; rename "
+                        "it from a shell run",
+                    ) from None
+                try:
+                    st = os.stat(name, dir_fd=directory, follow_symlinks=False)
+                except OSError as e:
+                    # The entry vanished between listing and stat; the runner
+                    # reports its io error the same way.
+                    raise self.io_error(e, "list", name) from None
+                if stat.S_ISDIR(st.st_mode):
+                    kind, size = "directory", None
+                elif stat.S_ISREG(st.st_mode):
+                    kind, size = "file", st.st_size
+                else:
+                    raise ApiError(
+                        409,
+                        "conflict",
+                        f"workspace list refused: {name!r} is neither a file nor a "
+                        "directory; remove it through a shell run",
+                    )
+                if after is not None and not name > after:
+                    continue
+                matched.append(
+                    {
+                        "name": name,
+                        "kind": kind,
+                        "size_bytes": size,
+                        "modified_at": format_modified_at(st),
+                    }
+                )
+            has_more = len(matched) > self.page_size
+            entries = matched[: self.page_size]
+            return {
+                "entries": entries,
+                "next_cursor": entries[-1]["name"] if has_more and entries else None,
+                "busy": self.busy(),
+            }
+        finally:
+            self.close_chain(directory, root)
+
+    def read(self, path):
+        parts = self.components(path, "read")
+        directory, root = self.descend(parts[:-1], "read")
+        try:
+            # O_NONBLOCK so a fifo cannot hang this request open while we check
+            # what it actually is, exactly as the runner's open_regular does.
+            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+            try:
+                handle = os.open(parts[-1], flags, dir_fd=directory)
+            except OSError as e:
+                raise self.io_error(e, "read", path) from None
+            try:
+                st = os.fstat(handle)
+                if not stat.S_ISREG(st.st_mode):
+                    raise ApiError(
+                        409,
+                        "conflict",
+                        f"workspace read refused for {path!r}: it is not a regular file",
+                    )
+                if st.st_size > self.max_file_bytes:
+                    raise ApiError(
+                        413,
+                        "payload_too_large",
+                        f"workspace read refused for {path!r}: {st.st_size} bytes exceeds "
+                        f"the {self.max_file_bytes} byte staging budget; read it from a "
+                        "shell run instead",
+                    )
+                buffer = bytearray()
+                while len(buffer) < st.st_size:
+                    chunk = os.pread(
+                        handle, min(1 << 20, st.st_size - len(buffer)), len(buffer)
+                    )
+                    if not chunk:
+                        break
+                    buffer += chunk
+                return bytes(buffer)
+            finally:
+                os.close(handle)
+        finally:
+            self.close_chain(directory, root)
+
+    def write(self, path, content_b64):
+        if not isinstance(content_b64, str):
+            raise ApiError(
+                400, "bad_request", "workspace write needs content_b64 as a string"
+            )
+        too_large = ApiError(
+            413,
+            "payload_too_large",
+            f"workspace write refused for {path!r}: the content exceeds the "
+            f"{self.max_file_bytes} byte staging budget; write it from a shell run "
+            "instead",
+        )
+        # The declared-length check first, so an oversized body is refused
+        # before it is decoded (and before its bytes are RAM twice).
+        if len(content_b64) > -(-self.max_file_bytes // 3) * 4:
+            raise too_large
+        try:
+            # validate=True: unlike the gateway-internal stdin path, this is an
+            # API boundary, so anything outside the base64 alphabet is refused.
+            data = base64.b64decode(content_b64, validate=True)
+        except Exception as e:  # noqa: BLE001
+            raise ApiError(
+                400,
+                "bad_request",
+                f"workspace write refused for {path!r}: content_b64 is not valid "
+                f"base64 ({e}); send standard padded base64",
+            ) from None
+        if len(data) > self.max_file_bytes:
+            raise too_large
+        parts = self.components(path, "write")
+        directory, root = self.descend(parts[:-1], "write")
+        name = parts[-1]
+        try:
+            try:
+                st = os.stat(name, dir_fd=directory, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                raise self.io_error(e, "write", path) from None
+            else:
+                if not stat.S_ISREG(st.st_mode):
+                    raise ApiError(
+                        409,
+                        "conflict",
+                        f"workspace write refused for {path!r}: the name exists and is "
+                        "not a regular file; remove it first",
+                    )
+            temp = f".workspace-{os.getpid()}-{next(NEXT_TEMP)}"
+            try:
+                handle = os.open(
+                    temp,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                    0o600,
+                    dir_fd=directory,
+                )
+            except OSError as e:
+                raise self.io_error(e, "write", path) from None
+            replaced = False
+            try:
+                with os.fdopen(handle, "wb") as fh:
+                    handle = None  # the file object owns the fd from here
+                    fh.write(data)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(temp, name, src_dir_fd=directory, dst_dir_fd=directory)
+                replaced = True
+            except OSError as e:
+                raise self.io_error(e, "write", path) from None
+            finally:
+                if handle is not None:
+                    os.close(handle)
+                # A write that never became the target is only a stray temp file.
+                if not replaced:
+                    try:
+                        os.unlink(temp, dir_fd=directory)
+                    except OSError:
+                        pass
+            self.sync(directory)
+        finally:
+            self.close_chain(directory, root)
+
+    def create_folder(self, path):
+        parts = self.components(path, "create_folder")
+        directory, root = self.descend(parts[:-1], "create_folder")
+        try:
+            try:
+                os.mkdir(parts[-1], mode=0o700, dir_fd=directory)
+            except OSError as e:
+                raise self.io_error(e, "create_folder", path) from None
+            self.sync(directory)
+        finally:
+            self.close_chain(directory, root)
+
+    def remove(self, path):
+        parts = self.components(path, "remove")
+        directory, root = self.descend(parts[:-1], "remove")
+        try:
+            try:
+                st = os.stat(parts[-1], dir_fd=directory, follow_symlinks=False)
+            except OSError as e:
+                raise self.io_error(e, "remove", path) from None
+            if stat.S_ISREG(st.st_mode):
+                unlinked = os.unlink
+            elif stat.S_ISDIR(st.st_mode):
+                unlinked = os.rmdir
+            else:
+                raise ApiError(
+                    409,
+                    "conflict",
+                    f"workspace remove refused for {path!r}: it is neither a regular "
+                    "file nor a directory",
+                )
+            try:
+                unlinked(parts[-1], dir_fd=directory)
+            except OSError as e:
+                raise self.io_error(e, "remove", path) from None
+            self.sync(directory)
+        finally:
+            self.close_chain(directory, root)
+
+
+KNOWN_POST_PATHS = frozenset({"/run", "/workspace"})
+KNOWN_GET_PATHS = frozenset({"/healthz"})
+
+
+def not_found(path):
+    return ApiError(
+        404,
+        "not_found",
+        f"no agent environment endpoint at {path}; the actor serves GET /healthz, "
+        "POST /run and POST /workspace",
     )
+
+
+class ServeHandler(BaseHTTPRequestHandler):
+    """The actor's HTTP surface. Kept deliberately small and stdlib-only: this
+    program shares the environment with the agent's own code, so the smaller the
+    attack surface the less there is to reach from inside. Only the runner ever
+    gets here — the ate router admits its identity and nothing else."""
+
+    server_version = "sandbox-agent"
+    sys_version = ""
+    protocol_version = "HTTP/1.1"
+    # Whether the current request's body is fully consumed. An error answer to a
+    # POST whose body is still in the socket closes the connection instead, so
+    # the unread bytes cannot be read back as the next request.
+    body_read = False
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write("sandbox-agent: %s\n" % (fmt % args))
+
+    def handle_one_request(self):
+        try:
+            super().handle_one_request()
+        except (BrokenPipeError, ConnectionResetError):
+            # The runner hung up mid-response. Nothing to answer and nothing to
+            # learn; the connection is simply done.
+            self.close_connection = True
+
+    def do_GET(self):
+        self.body_read = True  # a GET has no body to leave unread
+        if self.path == "/healthz":
+            self.reply_json(200, {"status": "ok"})
+        elif self.path in KNOWN_POST_PATHS:
+            self.reply_error(
+                ApiError(
+                    405,
+                    "method_not_allowed",
+                    f"{self.path} takes POST; send the request body with POST",
+                )
+            )
+        else:
+            self.reply_error(not_found(self.path))
+
+    def do_POST(self):
+        self.body_read = False
+        handler = {"/run": self.handle_run, "/workspace": self.handle_workspace}.get(
+            self.path
+        )
+        if handler is None:
+            if self.path in KNOWN_GET_PATHS:
+                self.reply_error(
+                    ApiError(
+                        405,
+                        "method_not_allowed",
+                        f"{self.path} takes GET; it has no request body",
+                    )
+                )
+            else:
+                self.reply_error(not_found(self.path))
+            return
+        try:
+            handler()
+        except ApiError as error:
+            self.reply_error(error)
+        except JobRejected as error:
+            # Same cause stdin mode answers with exit_code 2: the request is
+            # unusable, so say so once and refuse it.
+            self.reply_error(ApiError(400, "bad_request", str(error)))
+        # A job that failed on its own merits is a 200 RunResponse with a
+        # non-zero exit_code, as in stdin mode, so nothing else is expected.
+
+    # -- body and response plumbing ---------------------------------------
+
+    def read_body(self):
+        """The whole request body, refused BEFORE reading when the declared
+        length is over the cap. A body without a declared length is refused
+        outright: the runner always knows the size it serialized, and buffering
+        an unbounded stream inside an agent's machine is a self-inflicted
+        out-of-memory."""
+        declared = self.headers.get("Content-Length")
+        if declared is None:
+            raise ApiError(
+                411,
+                "length_required",
+                "the request body must declare Content-Length; the agent environment "
+                "does not read chunked bodies",
+            )
+        try:
+            length = int(declared)
+        except ValueError:
+            raise ApiError(
+                400, "bad_request", f"Content-Length {declared!r} is not a number"
+            ) from None
+        if length < 0:
+            raise ApiError(
+                400, "bad_request", f"Content-Length {length} is negative"
+            ) from None
+        if length > MAX_REQUEST_BYTES:
+            raise ApiError(
+                413,
+                "payload_too_large",
+                f"the request body declares {length} bytes, over the agent environment's "
+                f"{MAX_REQUEST_BYTES} byte limit; stage fewer or smaller files",
+            )
+        # Read in bounded chunks: the declared length is bounded by the cap
+        # above, so this never buffers more than a request the actor accepts, and
+        # a client that stops short is refused rather than waited on.
+        chunks = []
+        received = 0
+        while received < length:
+            chunk = self.rfile.read(min(65536, length - received))
+            if not chunk:
+                raise ApiError(
+                    400,
+                    "bad_request",
+                    f"the request body ended after {received} of {length} declared "
+                    "bytes; send the whole request",
+                )
+            received += len(chunk)
+            chunks.append(chunk)
+        self.body_read = True
+        return b"".join(chunks)
+
+    def read_json(self):
+        body = self.read_body()
+        try:
+            value = json.loads(body)
+        except Exception as e:  # noqa: BLE001
+            raise ApiError(400, "bad_request", f"body is not a JSON object: {e}") from None
+        if not isinstance(value, dict):
+            raise ApiError(
+                400,
+                "bad_request",
+                "body must be a JSON object; the endpoints take one request object",
+            )
+        return value
+
+    def send_payload(self, status, payload, content_type):
+        self.send_response(status)
+        if self.close_connection:
+            self.send_header("Connection", "close")
+        if payload:
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(payload)))
+        else:
+            self.send_header("Content-Length", "0")
+        self.end_headers()
+        if payload:
+            self.wfile.write(payload)
+
+    def reply_json(self, status, value):
+        self.send_payload(status, json.dumps(value).encode("utf-8"), "application/json")
+
+    def reply_bytes(self, data):
+        self.send_payload(200, data, "application/octet-stream")
+
+    def reply_empty(self, status):
+        self.send_payload(status, None, None)
+
+    def reply_error(self, error):
+        if not self.body_read:
+            self.close_connection = True
+        kind = "invalid_request_error" if error.status < 500 else "server_error"
+        self.reply_json(
+            error.status,
+            {"error": {"message": error.message, "type": kind, "code": error.code}},
+        )
+
+    # -- endpoints -------------------------------------------------------
+
+    def handle_run(self):
+        """One job per request, into a scratch dir that never outlives the
+        response, answered inline as in stdin mode.
+
+        One /run at a time per environment is deliberate: the environment is a
+        single machine with one /workspace and one set of ports, so two
+        concurrent jobs would read each other's half-written files and collide on
+        anything either of them serves. The runner already serialises the tool
+        calls of a turn."""
+        req = self.read_json()
+        server = self.server
+        with server.run_lock:
+            scratch = tempfile.mkdtemp(prefix="job-", dir=server.work)
+            try:
+                resp = run_job(req, scratch)
+            finally:
+                # Nothing stays under WORK: a long-lived environment would
+                # otherwise accumulate every turn's scratch forever.
+                shutil.rmtree(scratch, ignore_errors=True)
+        self.reply_json(200, resp)
+
+    def handle_workspace(self):
+        """The bare `WorkspaceOperation` — the runner's `WorkspaceRequest`
+        operation, forwarded without the wrapper. The identity is checked
+        by the runner, which is the only thing that can reach this port, so
+        the actor reads the operation and ignores any claimed owner:
+        inside the environment there is nothing else to authorize
+        against."""
+        operation = self.read_json()
+        if not isinstance(operation, dict) or not isinstance(operation.get("kind"), str):
+            raise ApiError(
+                400,
+                "bad_request",
+                "workspace request must be an object with a kind",
+            )
+        kind = operation["kind"]
+        workspace = self.server.workspace
+
+        def path_field(name):
+            value = operation.get("path")
+            if value is None:
+                raise ApiError(
+                    400, "bad_request", f"workspace {name} needs a path"
+                )
+            return value
+
+        if kind == "retire":
+            raise ApiError(
+                400,
+                "bad_request",
+                "workspace retirement is not the actor's operation: it is the runner's "
+                "lifecycle check over its own storage. Delete the environment instead.",
+            )
+        elif kind == "list":
+            after = operation.get("after")
+            if after is not None and not isinstance(after, str):
+                raise ApiError(
+                    400, "bad_request", "workspace list cursor must be a string or null"
+                )
+            self.reply_json(200, workspace.list(path_field("list"), after))
+        elif kind == "read":
+            self.reply_bytes(workspace.read(path_field("read")))
+        elif kind == "write":
+            workspace.refuse_when_busy("write")
+            workspace.write(path_field("write"), operation.get("content_b64"))
+            self.reply_empty(204)
+        elif kind == "create_folder":
+            workspace.refuse_when_busy("create_folder")
+            workspace.create_folder(path_field("create_folder"))
+            self.reply_empty(204)
+        elif kind == "remove":
+            workspace.refuse_when_busy("remove")
+            workspace.remove(path_field("remove"))
+            self.reply_empty(204)
+        else:
+            raise ApiError(
+                400,
+                "bad_request",
+                f"unsupported workspace operation kind {kind!r}; the agent environment "
+                "serves list, read, write, create_folder and remove",
+            )
+
+
+class EnvironmentServer(ThreadingHTTPServer):
+    """Threading so `/healthz` answers while a job runs; the run lock, not the
+    thread model, is what serialises the work. `daemon_threads` keeps a job that
+    overruns its own timeout from blocking shutdown forever."""
+
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, host, port, workdir, workspace_root, **limits):
+        # The workspace needs the run lock, and the run lock is the server's, so
+        # both are built before the base class starts accepting connections.
+        self.work = workdir
+        self.run_lock = threading.Lock()
+        self.workspace = Workspace(workspace_root, self.run_lock, **limits)
+        super().__init__((host, port), ServeHandler)
+
+
+def make_server(workdir, workspace_root, port, host="127.0.0.1", **limits):
+    """Build serve mode's server without starting its loop, so a test can bind
+    port 0 and drive it in-process with its own temp directories. `limits`
+    lowers the workspace caps, which mirrors the runner's own config knobs and
+    keeps the tests finite. `host` defaults to loopback because a test has no
+    business listening on every interface; `serve()` passes 0.0.0.0, which is
+    what the environment's ingress reaches. The caller runs `serve_forever()`."""
+    os.makedirs(workdir, exist_ok=True)
+    os.makedirs(workspace_root, exist_ok=True)
+    return EnvironmentServer(host, port, workdir, workspace_root, **limits)
+
+
+def serve(port):
+    """`sandbox-agent serve`: the actor's long-running HTTP mode."""
+    os.makedirs(WORK, exist_ok=True)
+    os.makedirs(WORKSPACE, exist_ok=True)
+    server = make_server(WORK, WORKSPACE, port, host="0.0.0.0")
+    sys.stderr.write(
+        f"sandbox-agent: serving on 0.0.0.0:{server.server_address[1]}, scratch under "
+        f"{WORK}, workspace {WORKSPACE}\n"
+    )
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+USAGE = (
+    "usage: sandbox-agent                     one RunRequest on stdin, one "
+    "RunResponse on stdout\n"
+    "       sandbox-agent serve [--port N]   long-running HTTP mode (default port 80)\n"
+)
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        run_stdin_job()
+        return
+    if args[0] != "serve":
+        sys.stderr.write(USAGE)
+        sys.exit(2)
+    port = 80
+    index = 1
+    while index < len(args):
+        arg = args[index]
+        index += 1
+        if arg == "--port":
+            if index >= len(args):
+                sys.stderr.write("sandbox-agent: --port needs a port number\n" + USAGE)
+                sys.exit(2)
+            arg = args[index]
+            index += 1
+        elif arg.startswith("--port="):
+            arg = arg[len("--port=") :]
+        else:
+            sys.stderr.write(f"sandbox-agent: unknown option {arg!r}\n" + USAGE)
+            sys.exit(2)
+        try:
+            port = int(arg)
+        except ValueError:
+            sys.stderr.write(f"sandbox-agent: --port expects a number, got {arg!r}\n" + USAGE)
+            sys.exit(2)
+    serve(port)
 
 
 if __name__ == "__main__":

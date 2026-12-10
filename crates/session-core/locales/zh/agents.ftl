@@ -38,6 +38,32 @@ agent-workspace-error-not-found = 未找到该条目。请刷新目录。
 agent-workspace-error-too-large = 文件或目录超过工作区限制。请使用更小的文件或目录。
 agent-workspace-error-invalid = 请求无效。请检查路径后重试。
 agent-workspace-error-failed = 操作失败。请刷新后重试。
+agent-environment-error-unavailable = 沙箱运行器不提供代理环境。请让管理员配置它，或保持环境关闭。
+agent-environment-error-forbidden = 你不能使用代理环境。请向管理员申请“代理环境”权限。
+agent-environment-error-not-found = 该代理没有可移除的环境。
+agent-environment-error-conflict = 该代理没有可暂停的环境。请先启用环境。
+agent-environment-error-deleting = 该代理环境正在删除。
+agent-environment-error-failed = 环境操作失败。请检查沙箱运行器后重试。
+
+# 个人智能体编辑器的“环境”标签页（docs/agents-environment.md）。
+agents-environment-heading = 环境
+agents-environment-toggle = 持久环境
+agents-environment-help = 该智能体拥有自己的持久计算机：文件、已安装的软件和正在运行的进程会跨轮次保留。没有环境时，智能体每轮在全新的沙箱中运行。
+agents-environment-status = 状态
+agents-environment-state-provisioning = 正在预配
+agents-environment-state-running = 运行中
+agents-environment-state-suspended = 已暂停
+agents-environment-state-failed = 失败
+agents-environment-state-deleting = 正在删除
+agents-environment-state-absent = 不存在
+agents-environment-status-unknown = 未知
+agents-environment-suspend = 立即暂停
+agents-environment-delete = 删除环境…
+agents-environment-delete-title = 删除该环境？
+agents-environment-delete-warning = 环境将被彻底删除：其中所有文件、已安装的程序和正在运行的进程都会丢失。此操作无法撤销。
+agents-environment-delete-confirm = 删除环境
+agents-environment-reload = 重新加载环境
+agents-environment-error-load = 无法加载环境状态。请重新加载后重试。
 
 agent-workspace-heading = 工作区
 agent-workspace-intro = 此工作区中的文件会在智能体的多次运行之间保留。您可以下载文件进行查看。

@@ -36,6 +36,7 @@ impl Fixture {
             root,
             state: Arc::new(RunnerState {
                 pool: Pool::new(Arc::new(FakeBackend::new()), Arc::new(config)),
+                environments: Environments::unavailable(),
             }),
             identity: OwnedAgentWorkspace {
                 owner_user_id: "person".into(),
@@ -63,6 +64,7 @@ impl Fixture {
                         serde_json::to_vec(&WorkspaceRequest {
                             workspace,
                             operation,
+                            environment: false,
                         })
                         .unwrap(),
                     ))
@@ -83,7 +85,7 @@ impl Drop for Fixture {
     }
 }
 
-async fn bytes(response: Response) -> Vec<u8> {
+pub(super) async fn bytes(response: Response) -> Vec<u8> {
     let mut stream = response.into_body().into_data_stream();
     let mut bytes = Vec::new();
     while let Some(chunk) = stream.next().await {
@@ -324,6 +326,7 @@ async fn workspace_routes_allow_busy_reads_but_require_idle_mutations() {
         workspace: fixture.identity.clone(),
         turn_id: "workspace-turn".into(),
         purpose: WorkspacePurpose::Workspace,
+        environment: false,
     });
     let container = fixture
         .state
