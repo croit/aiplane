@@ -936,6 +936,18 @@ names the missing ones, as it does for a value that does not parse.
 | `ATE_ENVIRONMENT_CPU_MILLICORES` | CPU of one environment, in millicores (1000 is one core). At least 1. |
 | `ATE_ENVIRONMENT_MEMORY_BYTES` | Memory of one environment, in bytes. At least 1. |
 
+#### A runner for environments only
+
+In a Kubernetes pod there is usually no container runtime for the runner to
+drive. `SANDBOX_RUNTIME=none` starts the runner without one: it hosts agent
+environments and starts no sandbox containers. It then requires the nine
+variables above and `SANDBOX_WORK_ROOT` (on a persistent volume, because it
+holds the owner records), and refuses to start without them. A run outside an
+environment is answered with `503` and a message that says so; the personal
+agent workspace file operations keep working, as they are plain files under
+`SANDBOX_WORK_ROOT`. Never use `local-unsafe` instead: it runs model-written
+code in the runner's own pod, next to the certificate the runner uses at ate.
+
 ### Authentication and identity
 
 The runner's connections to ate-api and to the router share one TLS
@@ -1108,7 +1120,7 @@ role and toggleable per user/token on the `/tools` page — default-off.
 
 **Runner** — environment variables (set as `Environment=` lines in
 `deploy/sandbox/sandbox-runner.service`; see `crates/sandbox-runner/src/config.rs`):
-`SANDBOX_BIND`, `SANDBOX_IMAGE`, `SANDBOX_RUNTIME` (`runsc`/`crun`/`local-unsafe`),
+`SANDBOX_BIND`, `SANDBOX_IMAGE`, `SANDBOX_RUNTIME` (`runsc`/`crun`/`local-unsafe`/`none`, the last for [a runner for environments only](#a-runner-for-environments-only)),
 `SANDBOX_POOL_SIZE`, `SANDBOX_MAX_CONCURRENT`, `SANDBOX_TIMEOUT_SECS`,
 `SANDBOX_MAX_TIMEOUT_SECS`, `SANDBOX_MEMORY`, `SANDBOX_CPUS`, `SANDBOX_PIDS_LIMIT`,
 `SANDBOX_WORK_SIZE`, `SANDBOX_TMP_SIZE`, `SANDBOX_WORK_ROOT`,

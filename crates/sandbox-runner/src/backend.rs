@@ -1397,6 +1397,67 @@ mod podman_args_tests {
     }
 }
 
+/// Value of `SANDBOX_RUNTIME` for a runner that hosts only agent
+/// environments and starts no sandbox containers.
+pub const NO_CONTAINERS_RUNTIME: &str = "none";
+
+/// What a container request on a runner without containers is told.
+pub const NO_CONTAINERS: &str = "This runner hosts only agent environments (SANDBOX_RUNTIME=none) and starts no sandbox containers.";
+
+/// Backend of a runner that hosts only agent environments
+/// (`SANDBOX_RUNTIME=none`), such as one in a Kubernetes pod without a
+/// container runtime. It starts no containers. Agent storage stays available:
+/// it is plain files under `SANDBOX_WORK_ROOT`, which also holds the owner
+/// record every environment request is checked against.
+pub struct NoContainers;
+
+#[async_trait::async_trait]
+impl ContainerBackend for NoContainers {
+    fn validate_container_id(&self, _id: &str) -> Result<(), BackendError> {
+        Err(BackendError::Protocol(NO_CONTAINERS.into()))
+    }
+
+    async fn create(
+        &self,
+        _network: Network,
+        _workspace: Option<&WorkspaceMount>,
+    ) -> Result<String, BackendError> {
+        Err(BackendError::Protocol(NO_CONTAINERS.into()))
+    }
+
+    fn workspace_available(&self) -> bool {
+        true
+    }
+
+    async fn exec(
+        &self,
+        _id: &str,
+        _req: &RunRequest,
+        _timeout: Duration,
+    ) -> Result<RunResponse, BackendError> {
+        Err(BackendError::Protocol(NO_CONTAINERS.into()))
+    }
+
+    async fn destroy(&self, _id: &str) -> Result<(), BackendError> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod no_containers_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn starts_no_container_but_keeps_agent_storage() {
+        let backend = NoContainers;
+        assert!(backend.workspace_available());
+        let refusal = backend.create(Network::None, None).await.unwrap_err();
+        assert!(refusal.to_string().contains("SANDBOX_RUNTIME=none"));
+        assert!(backend.validate_container_id("sbx-1-2-3").is_err());
+        backend.destroy("anything").await.unwrap();
+    }
+}
+
 /// The in-image agent source, embedded so the [`LocalBackend`] runs the
 /// exact same marshaller as the container image (single source of truth).
 const AGENT_SRC: &str = include_str!("../../../sandbox-image/sandbox-agent");

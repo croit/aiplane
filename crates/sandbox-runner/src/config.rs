@@ -347,6 +347,12 @@ impl Config {
             .ok_or_else(|| ate_invalid(variable, "is empty"))
     }
 
+    /// Whether this runner starts sandbox containers at all; `false` for a
+    /// runner that hosts only agent environments.
+    pub fn runs_containers(&self) -> bool {
+        self.runtime != crate::backend::NO_CONTAINERS_RUNTIME
+    }
+
     /// Whether the deployment is wired for any egress at all.
     pub fn egress_available(&self) -> bool {
         !self.egress_network.is_empty()
