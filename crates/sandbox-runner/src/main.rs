@@ -29,7 +29,9 @@ use anyhow::Context as _;
 use clap::Parser;
 use rama::net::address::SocketAddress;
 
-use crate::backend::{ContainerBackend, LocalBackend, PodmanBackend};
+use crate::backend::{
+    ContainerBackend, LocalBackend, NO_CONTAINERS_RUNTIME, NoContainers, PodmanBackend,
+};
 use crate::config::Config;
 use crate::environment::{Environments, WITHOUT_WORK_ROOT};
 use crate::pool::Pool;
@@ -54,7 +56,17 @@ async fn main() -> anyhow::Result<()> {
     // `local-unsafe` runs code directly on the host (no container, no
     // isolation) so the feature is exercisable on a dev machine without
     // podman (e.g. macOS). Every other value drives podman.
-    let backend: Arc<dyn ContainerBackend> = if cfg.runtime == "local-unsafe" {
+    // Read first: a runner without containers exists only to host them.
+    let environments = environments(&cfg)?;
+    let containers = cfg.runs_containers();
+    require_work(&cfg, &environments)?;
+
+    let backend: Arc<dyn ContainerBackend> = if !containers {
+        tracing::info!(
+            "SANDBOX_RUNTIME={NO_CONTAINERS_RUNTIME}: this runner hosts only agent environments and starts no sandbox containers"
+        );
+        Arc::new(NoContainers)
+    } else if cfg.runtime == "local-unsafe" {
         tracing::warn!(
             "SANDBOX_RUNTIME=local-unsafe — running code DIRECTLY ON THE HOST with NO \
              isolation. For local development only; NEVER use this in production."
@@ -82,7 +94,7 @@ async fn main() -> anyhow::Result<()> {
     // Warm the pool in the background so we start serving immediately;
     // `refresh_image` seeds the target image id, then fills. The first few
     // default-deny calls may pay cold-start until it fills.
-    {
+    if containers {
         let pool = pool.clone();
         tokio::spawn(async move { pool.refresh_image().await });
     }
@@ -91,7 +103,7 @@ async fn main() -> anyhow::Result<()> {
     // `refresh_image` drains the stale warm containers and re-warms on the
     // new image, so subsequent jobs pick it up without a manual restart.
     // `SANDBOX_IMAGE_CHECK_SECS=0` disables this.
-    if cfg.image_check_secs > 0 {
+    if containers && cfg.image_check_secs > 0 {
         let pool = pool.clone();
         let every = std::time::Duration::from_secs(cfg.image_check_secs);
         tokio::spawn(async move {
@@ -112,7 +124,7 @@ async fn main() -> anyhow::Result<()> {
     // Verify the configured runtime actually isolates (catches a silently
     // non-isolating runtime — e.g. `--runtime` ignored over the socket).
     // Skip local-unsafe: it's intentionally not isolated and already warns.
-    if cfg.runtime != "local-unsafe" {
+    if containers && cfg.runtime != "local-unsafe" {
         let pool = pool.clone();
         let cfg = cfg.clone();
         tokio::spawn(async move { isolation::check(&pool, &cfg).await });
@@ -125,13 +137,23 @@ async fn main() -> anyhow::Result<()> {
     let addr = SocketAddress::new(sa.ip(), sa.port());
     tracing::info!(bind = %cfg.bind, "listening");
 
-    let environments = environments(&cfg)?;
     let state = Arc::new(RunnerState { pool, environments });
     server::serve(state, addr).await
 }
 
 /// The runner's agent environments: none when no `ATE_*` variable is set, and
 /// unavailable when the owner record of an environment has no work root.
+/// A runner without containers exists only to host agent environments, so
+/// it refuses to start without them.
+fn require_work(cfg: &Config, environments: &Environments) -> anyhow::Result<()> {
+    if !cfg.runs_containers() && !environments.available() {
+        anyhow::bail!(
+            "SANDBOX_RUNTIME={NO_CONTAINERS_RUNTIME} starts no sandbox containers, so it needs agent environments: set the ATE_* variables and SANDBOX_WORK_ROOT"
+        );
+    }
+    Ok(())
+}
+
 fn environments(cfg: &Config) -> anyhow::Result<Environments> {
     let Some(ate) = cfg
         .ate()
@@ -213,6 +235,18 @@ mod tests {
                 .expect("a partly configured runner does not start")
         );
         assert!(error.contains("ATE_ATESPACE"), "{error}");
+    }
+
+    #[test]
+    fn a_runner_without_containers_requires_environments() {
+        let mut config = Config::for_test();
+        config.runtime = NO_CONTAINERS_RUNTIME.into();
+        let refusal = require_work(&config, &Environments::unavailable()).unwrap_err();
+        assert!(refusal.to_string().contains("ATE_*"));
+        let hosted =
+            Environments::Available(Arc::new(environment::fake::FakeEnvironment::default()));
+        require_work(&config, &hosted).unwrap();
+        require_work(&Config::for_test(), &Environments::unavailable()).unwrap();
     }
 
     #[test]

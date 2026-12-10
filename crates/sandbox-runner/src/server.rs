@@ -135,6 +135,12 @@ async fn run(State(state): State<Arc<RunnerState>>, req: Request) -> Response {
             state.pool.config().effective_timeout(request.timeout_secs) + RUN_FORWARD_MARGIN;
         return forward_to(runtime, &scope.workspace, "/run", bytes, timeout).await;
     }
+    if !state.pool.config().runs_containers() {
+        return err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            crate::backend::NO_CONTAINERS,
+        );
+    }
 
     match state.pool.run(&request).await {
         Ok(resp) => json_ok(&resp),
@@ -558,6 +564,30 @@ mod tests {
                 })).unwrap())).unwrap()).await.unwrap();
             assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         }
+    }
+
+    #[tokio::test]
+    async fn a_runner_without_containers_refuses_a_run_outside_an_environment() {
+        let mut config = Config::for_test();
+        config.runtime = crate::backend::NO_CONTAINERS_RUNTIME.into();
+        let app = service(Arc::new(RunnerState {
+            pool: Pool::new(Arc::new(crate::backend::NoContainers), Arc::new(config)),
+            environments: Environments::unavailable(),
+        }));
+        let body = serde_json::to_vec(&crate::backend::fake::req()).unwrap();
+        let response = app
+            .serve(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/run")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header(header::CONTENT_LENGTH, body.len())
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[tokio::test]
