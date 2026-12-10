@@ -48,6 +48,7 @@ agent-environment-error-failed = La operación del entorno falló. Revisa el eje
 # La pestaña Entorno del editor de agentes personales (docs/agents-environment.md).
 agents-environment-heading = Entorno
 agents-environment-enable = Activar entorno
+agents-environment-retry = Reintentar
 agents-environment-help = El agente obtiene una máquina persistente propia: archivos, software instalado y procesos en ejecución sobreviven entre turnos. Sin entorno, el agente se ejecuta en un sandbox nuevo en cada turno.
 agents-environment-status = Estado
 agents-environment-state-provisioning = Aprovisionando

@@ -8,6 +8,7 @@ import {
 	environmentStatus,
 	environmentTabVisible,
 	environmentCanEnable,
+	environmentOffersEnable,
 	type AgentEnvironmentView
 } from './agent-environment.ts';
 import { ApiError } from './api.ts';
@@ -62,6 +63,12 @@ test('turning on is offered only without an environment, on a runner that hosts 
 	assert.equal(environmentCanEnable({ ...base }, 'enable'), false);
 	assert.equal(environmentCanEnable({ ...base }, 'disable'), false);
 	assert.equal(environmentCanEnable({ ...base }, 'suspend'), false);
+	// A failed turn-on is retried by turning on again.
+	const failed = { ...base, enabled: true, state: 'failed' as const, error: 'boom' };
+	assert.equal(environmentCanEnable(failed), true);
+	assert.equal(environmentOffersEnable(failed), true);
+	assert.equal(environmentOffersEnable({ ...base, enabled: true }), false);
+	assert.equal(environmentOffersEnable({ ...base, permitted: false }), false);
 });
 
 test('suspend shows only for a running runtime and delete only for an enabled environment', () => {

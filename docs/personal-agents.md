@@ -230,7 +230,8 @@ ordinary per-turn sandbox. Deleting the agent retires the environment with it.
 
 The **Environment** tab of the editor loads `GET …/environment` once and keeps
 its state while switching tabs. While no environment exists, **Turn on environment** creates
-one (`PUT`, shown as provisioning while the call runs; idempotent once ready).
+one (`PUT`, shown as provisioning while the call runs; idempotent once ready);
+after a failed turn-on the same button reads **Try again** and repeats the `PUT`.
 Once it exists, **Delete environment…** removes it (`DELETE`) after a confirm
 dialog warning that **all files, installed software and running processes in
 the environment are lost**. There is no on/off toggle: turning off is a

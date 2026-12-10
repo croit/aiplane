@@ -48,6 +48,7 @@ agent-environment-error-failed = L’opération sur l’environnement a échoué
 # L’onglet Environnement de l’éditeur d’agents personnels (docs/agents-environment.md).
 agents-environment-heading = Environnement
 agents-environment-enable = Activer l’environnement
+agents-environment-retry = Réessayer
 agents-environment-help = L’agent obtient une machine persistante qui lui est propre : fichiers, logiciels installés et processus en cours survivent d’un tour à l’autre. Sans environnement, l’agent s’exécute dans un nouveau sandbox à chaque tour.
 agents-environment-status = Statut
 agents-environment-state-provisioning = En cours de préparation
