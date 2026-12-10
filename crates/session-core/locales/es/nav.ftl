@@ -54,6 +54,14 @@ nav-sign-out-failed = No se pudo cerrar la sesión, sigues conectado: { $error }
 nav-flow-error-title = Error de conexión — AIplane
 nav-flow-error-heading = La conexión no se completó
 nav-flow-error-back = Volver a la aplicación
+
+nav-sign-in-error-title = Error al iniciar sesión — AIplane
+nav-sign-in-error-heading = El inicio de sesión no se completó
+nav-sign-in-error-restart = Iniciar sesión de nuevo
+nav-sign-in-error-missing = El proveedor de identidad te devuelve a esta dirección tras iniciar sesión. Se abrió sin un resultado de inicio de sesión, así que no hay nada que completar.
+nav-sign-in-error-provider = El proveedor de identidad rechazó el inicio de sesión.
+nav-sign-in-error-stale = Este inicio de sesión se empezó en otro navegador, ha caducado o ya se usó.
+nav-sign-in-error-failed = La pasarela no pudo completar el inicio de sesión.
 nav-admin-required = Se requiere el rol de administrador
 nav-source-title = Código fuente (AGPL-3.0)
 nav-source-line = AGPL-3.0 · { $version }

@@ -205,6 +205,54 @@ async fn a_fresh_gateway_sends_every_page_to_the_wizard() {
     assert_eq!(json_body(resp).await["access"], "first_run");
 }
 
+/// A browser that opens the callback without a sign-in result (a bookmark, a
+/// link copied out of the wizard) gets a page it can read in its language
+/// and a way back into the wizard; an API client keeps the JSON envelope.
+/// Both get the same 400.
+#[tokio::test]
+async fn a_bare_callback_tells_a_browser_where_to_start_again() {
+    let state = unconfigured_state().await;
+    let app = service(Arc::new(state));
+
+    let resp = app
+        .serve(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/auth/callback")
+                .header("accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+                .header("accept-language", "de-DE,de;q=0.9")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        resp.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/html")
+    );
+    let page = String::from_utf8(common::read_body(resp).await.to_vec()).unwrap();
+    assert!(page.contains("<html lang=\"de\">"), "{page}");
+    assert!(page.contains("ohne Anmeldeergebnis"), "{page}");
+    assert!(
+        page.contains("href=\"/setup\""),
+        "no provider is live yet: {page}"
+    );
+    assert!(page.contains("OIDC callback missing `code`"), "{page}");
+
+    let resp = app
+        .serve(common::req(Method::GET, "/auth/callback"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json_body(resp).await["error"]["message"],
+        "OIDC callback missing `code`"
+    );
+}
+
 #[tokio::test]
 async fn an_unconfigured_gateway_reports_itself_not_ready() {
     // `/healthz` is liveness, `/readyz` is readiness — and a gateway that

@@ -53,6 +53,14 @@ nav-sign-out-failed = Die Abmeldung ist fehlgeschlagen, du bist noch angemeldet:
 nav-flow-error-title = Verbindung fehlgeschlagen — AIplane
 nav-flow-error-heading = Diese Verbindung wurde nicht abgeschlossen
 nav-flow-error-back = Zurück zur App
+
+nav-sign-in-error-title = Anmeldung fehlgeschlagen — AIplane
+nav-sign-in-error-heading = Die Anmeldung wurde nicht abgeschlossen
+nav-sign-in-error-restart = Anmeldung neu starten
+nav-sign-in-error-missing = Auf diese Adresse leitet dich der Identity-Provider nach einer Anmeldung zurück. Sie wurde ohne Anmeldeergebnis geöffnet, daher gibt es nichts abzuschließen.
+nav-sign-in-error-provider = Der Identity-Provider hat die Anmeldung abgelehnt.
+nav-sign-in-error-stale = Diese Anmeldung wurde in einem anderen Browser begonnen, ist abgelaufen oder wurde bereits verwendet.
+nav-sign-in-error-failed = Das Gateway konnte die Anmeldung nicht abschließen.
 nav-admin-required = Administratorrolle erforderlich
 nav-source-title = Quellcode (AGPL-3.0)
 nav-source-line = AGPL-3.0 · { $version }

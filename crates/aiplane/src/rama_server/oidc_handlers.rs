@@ -15,7 +15,7 @@
 use std::sync::Arc;
 
 use jiff::Timestamp;
-use rama::http::service::web::extract::{Query, State};
+use rama::http::service::web::extract::State;
 use rama::http::{Request, Response, StatusCode, header};
 use serde::Deserialize;
 use serde_json::json;
@@ -24,6 +24,7 @@ use aiplane_core::rama_server::session::{clear_cookie, read_cookie, secure_cooki
 use aiplane_core::server::auth::pending::{self, BINDING_COOKIE, Purpose, clear_binding_cookie};
 use aiplane_core::server::db::users;
 use aiplane_runtime::rama_server::state::RamaState;
+use session_core::i18n::{Lang, t};
 
 #[derive(Deserialize)]
 pub struct LoginParams {
@@ -32,17 +33,23 @@ pub struct LoginParams {
 }
 
 /// GET /auth/login — starts the OIDC dance.
-pub async fn login(
-    State(state): State<Arc<RamaState>>,
-    Query(params): Query<LoginParams>,
-) -> Response {
+pub async fn login(State(state): State<Arc<RamaState>>, req: Request) -> Response {
+    let params: LoginParams = req
+        .uri()
+        .query()
+        .and_then(|q| serde_urlencoded::from_str::<LoginParams>(q).ok())
+        .unwrap_or(LoginParams { return_to: None });
+    let headers = req.headers();
     // Unconfigured gateways never get here: `rama_server::first_run` redirects
     // `/auth/login` to the wizard before routing. `/auth/callback` below is the
     // one `/auth` route it deliberately lets through, because the wizard's own
     // test login lands there.
     let Some(oidc) = state.oidc() else {
-        return error_html(
+        return failure(
+            &state,
+            headers,
             StatusCode::INTERNAL_SERVER_ERROR,
+            Failure::Failed,
             "OIDC is not configured on this gateway",
         );
     };
@@ -55,8 +62,11 @@ pub async fn login(
     if let Err(err) = pending::insert(&state.db, &start, return_to.as_deref(), Purpose::Login).await
     {
         tracing::warn!(error = %err, "persisting pending login");
-        return error_html(
+        return failure(
+            &state,
+            headers,
             StatusCode::INTERNAL_SERVER_ERROR,
+            Failure::Failed,
             "could not persist pending login state",
         );
     }
@@ -83,18 +93,34 @@ pub async fn callback(State(state): State<Arc<RamaState>>, req: Request) -> Resp
         .query()
         .and_then(|q| serde_urlencoded::from_str::<CallbackParams>(q).ok())
         .unwrap_or_default();
+    let headers = req.headers();
     if let Some(err) = params.error {
         let desc = params.error_description.unwrap_or_default();
-        return error_html(
+        return failure(
+            &state,
+            headers,
             StatusCode::BAD_REQUEST,
+            Failure::Provider,
             &format!("OIDC provider returned an error: {err} ({desc})"),
         );
     }
     let Some(code) = params.code else {
-        return error_html(StatusCode::BAD_REQUEST, "OIDC callback missing `code`");
+        return failure(
+            &state,
+            headers,
+            StatusCode::BAD_REQUEST,
+            Failure::Missing,
+            "OIDC callback missing `code`",
+        );
     };
     let Some(state_param) = params.state else {
-        return error_html(StatusCode::BAD_REQUEST, "OIDC callback missing `state`");
+        return failure(
+            &state,
+            headers,
+            StatusCode::BAD_REQUEST,
+            Failure::Missing,
+            "OIDC callback missing `state`",
+        );
     };
 
     // Bind the callback to the browser that began login. `state` is
@@ -102,9 +128,12 @@ pub async fn callback(State(state): State<Arc<RamaState>>, req: Request) -> Resp
     // callback landed in the same browser — without this a phisher could
     // feed a victim their own `code`+`state` and silently log the victim
     // into the *attacker's* account (login CSRF / session fixation).
-    if read_cookie(req.headers(), BINDING_COOKIE).as_deref() != Some(state_param.as_str()) {
-        return error_html(
+    if read_cookie(headers, BINDING_COOKIE).as_deref() != Some(state_param.as_str()) {
+        return failure(
+            &state,
+            headers,
             StatusCode::BAD_REQUEST,
+            Failure::Stale,
             "OIDC callback was not initiated by this browser — restart at /auth/login",
         );
     }
@@ -123,12 +152,21 @@ pub async fn callback(State(state): State<Arc<RamaState>>, req: Request) -> Resp
         Ok(p) => p,
         Err(err) => {
             tracing::warn!(error = %err, "pending login lookup");
-            return error_html(StatusCode::INTERNAL_SERVER_ERROR, "session lookup failed");
+            return failure(
+                &state,
+                headers,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Failure::Failed,
+                "session lookup failed",
+            );
         }
     };
     let Some((verifier, nonce, return_to, expires_at_raw, purpose)) = pending else {
-        return error_html(
+        return failure(
+            &state,
+            headers,
             StatusCode::BAD_REQUEST,
+            Failure::Stale,
             "OIDC callback without an in-flight session — restart at /auth/login",
         );
     };
@@ -139,8 +177,11 @@ pub async fn callback(State(state): State<Arc<RamaState>>, req: Request) -> Resp
             .bind(&state_param)
             .execute(&state.db)
             .await;
-        return error_html(
+        return failure(
+            &state,
+            headers,
             StatusCode::BAD_REQUEST,
+            Failure::Stale,
             "OIDC pending login has expired — restart at /auth/login",
         );
     }
@@ -156,8 +197,11 @@ pub async fn callback(State(state): State<Arc<RamaState>>, req: Request) -> Resp
     // rather than guessed at.
     let Some(purpose) = Purpose::from_stored(&purpose) else {
         tracing::warn!(%purpose, "pending login row has an unrecognised purpose; rejecting");
-        return error_html(
+        return failure(
+            &state,
+            headers,
             StatusCode::BAD_REQUEST,
+            Failure::Stale,
             "This sign-in could not be completed — restart at /auth/login",
         );
     };
@@ -185,8 +229,11 @@ pub async fn callback(State(state): State<Arc<RamaState>>, req: Request) -> Resp
     }
 
     let Some(oidc) = state.oidc() else {
-        return error_html(
+        return failure(
+            &state,
+            headers,
             StatusCode::INTERNAL_SERVER_ERROR,
+            Failure::Failed,
             "OIDC is not configured on this gateway",
         );
     };
@@ -194,8 +241,11 @@ pub async fn callback(State(state): State<Arc<RamaState>>, req: Request) -> Resp
         Ok(c) => c,
         Err(err) => {
             tracing::warn!(error = %err, "OIDC token exchange");
-            return error_html(
+            return failure(
+                &state,
+                headers,
                 StatusCode::BAD_GATEWAY,
+                Failure::Failed,
                 &format!("OIDC token exchange failed: {err}"),
             );
         }
@@ -224,7 +274,13 @@ pub async fn callback(State(state): State<Arc<RamaState>>, req: Request) -> Resp
     .await
     {
         tracing::warn!(error = %err, "user upsert");
-        return error_html(StatusCode::INTERNAL_SERVER_ERROR, "could not persist user");
+        return failure(
+            &state,
+            headers,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Failure::Failed,
+            "could not persist user",
+        );
     }
     // The login may have changed the roles a system token's cap is taken
     // from.
@@ -235,7 +291,13 @@ pub async fn callback(State(state): State<Arc<RamaState>>, req: Request) -> Resp
         Ok(s) => s,
         Err(err) => {
             tracing::warn!(error = %err, "minting session");
-            return error_html(StatusCode::INTERNAL_SERVER_ERROR, "could not mint session");
+            return failure(
+                &state,
+                headers,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Failure::Failed,
+                "could not mint session",
+            );
         }
     };
     let cookie = state
@@ -275,7 +337,67 @@ pub async fn logout(State(state): State<Arc<RamaState>>, req: Request) -> Respon
         .unwrap()
 }
 
-fn error_html(status: StatusCode, message: &str) -> Response {
+/// Which sign-in failure a browser is told about, in its own language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Failure {
+    /// The callback was opened without a result: no `code` or `state`.
+    Missing,
+    /// The identity provider answered with an error.
+    Provider,
+    /// The flow belongs to another browser, expired, or was used.
+    Stale,
+    /// The gateway itself could not finish.
+    Failed,
+}
+
+impl Failure {
+    fn message_key(self) -> &'static str {
+        match self {
+            Self::Missing => "nav-sign-in-error-missing",
+            Self::Provider => "nav-sign-in-error-provider",
+            Self::Stale => "nav-sign-in-error-stale",
+            Self::Failed => "nav-sign-in-error-failed",
+        }
+    }
+}
+
+/// A browser lands on these routes by navigation, mid-flow, with no app
+/// loaded, so it gets a page it can read with a way to start again: the
+/// wizard while no provider is live, the login otherwise. Any other client
+/// keeps the JSON envelope, with the same status either way.
+fn failure(
+    state: &RamaState,
+    headers: &header::HeaderMap,
+    status: StatusCode,
+    failure: Failure,
+    detail: &str,
+) -> Response {
+    if !wants_html(headers) {
+        return error_json(status, detail);
+    }
+    let lang = Lang::from_headers(headers);
+    let restart = if state.oidc().is_some() {
+        "/auth/login"
+    } else {
+        "/setup"
+    };
+    aiplane_api::pages::sign_in_error_page(
+        lang,
+        status,
+        &t(lang, failure.message_key()),
+        detail,
+        restart,
+    )
+}
+
+fn wants_html(headers: &header::HeaderMap) -> bool {
+    headers
+        .get(header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|accept| accept.contains("text/html"))
+}
+
+fn error_json(status: StatusCode, message: &str) -> Response {
     // Same OpenAI-ish JSON envelope as the proxy routes so monitoring
     // tooling parses both paths uniformly. /auth/* errors aren't really
     // OpenAI-shaped but consistency matters more than realism here.
