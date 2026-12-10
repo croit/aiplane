@@ -261,6 +261,7 @@ settings-invalid-whole-number = Введите целое число.
 settings-invalid-negative = Введите число не меньше 0.
 settings-invalid-number = Введите число, например 0,7.
 settings-invalid-choice = Выберите один из предложенных вариантов.
+settings-invalid-http-url = Введите полный адрес, начинающийся с http:// или https://, например http://runner:9000.
 settings-invalid-ip-network = «{ $entry }» — не IP-адрес и не сеть CIDR, например 10.0.0.0/8 или 2001:db8::/32: { $reason }.
 settings-invalid-ip-network-prefix-not-number = длина префикса не является числом
 settings-invalid-ip-network-address = адрес не распознан
