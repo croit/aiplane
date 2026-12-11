@@ -188,6 +188,15 @@ agreeing. They never leave the pod: the store listens on loopback only.
 {{- /* Generated once per render and cached: the Secret, the store's identity
 file and the gateway's settings all include this, and must get one pair. */ -}}
 {{- if not (hasKey .Values "__s3Credentials") -}}
+{{- $given := .Values.s3.bundled -}}
+{{- if or $given.accessKey $given.secretKey -}}
+{{- if not (and $given.accessKey $given.secretKey) -}}
+{{- fail "s3.bundled: set both accessKey and secretKey, or neither" -}}
+{{- end -}}
+{{- $_ := set .Values "__s3Credentials" (dict "accessKey" $given.accessKey "secretKey" $given.secretKey) -}}
+{{- end -}}
+{{- end -}}
+{{- if not (hasKey .Values "__s3Credentials") -}}
 {{- $existing := lookup "v1" "Secret" .Release.Namespace (include "aiplane.s3SecretName" .) -}}
 {{- $data := (($existing | default dict).data) | default dict -}}
 {{- $pair := dict -}}
@@ -273,15 +282,31 @@ so an admin's later edit in /admin/settings is never overwritten.
 {{- with $e.keyPrefix }}{{ $_ := set $out "chat.s3.key_prefix" . }}{{ end -}}
 {{- $_ := set $out "chat.s3.access_key" $e.accessKey -}}
 {{- $_ := set $out "chat.s3.secret_key" $e.secretKey -}}
-{{- else if ne .Values.s3.mode "disabled" -}}
+{{- else if eq .Values.s3.mode "disabled" -}}
+{{- /* Off, so a store the chart configured before is not still in use. An
+operator's own S3 configuration is not touched: see `seed`. */ -}}
+{{- $_ := set $out "chat.s3.enabled" "false" -}}
+{{- else -}}
 {{- fail "s3.mode must be bundled, external or disabled" -}}
 {{- end -}}
 {{- if .Values.environments.enabled -}}
 {{- $_ := set $out "sandbox.enabled" "true" -}}
 {{- $_ := set $out "sandbox.runner_url" (include "aiplane.runnerUrl" .) -}}
+{{- else -}}
+{{- $_ := set $out "sandbox.enabled" "false" -}}
 {{- end -}}
 {{- range $key, $value := .Values.settings -}}
+{{- $kind := kindOf $value -}}
+{{- if eq $kind "map" -}}
+{{- fail (printf "settings.%s is a map. Setting keys contain dots: in a values file write the key as one (sandbox.timeout_secs: 300); with --set, escape the dots (settings.sandbox\\.timeout_secs=300)." $key) -}}
+{{- else if eq $kind "slice" -}}
+{{- $_ := set $out $key (join "," $value) -}}
+{{- else if and (eq $kind "float64") (eq (float64 (int64 $value)) $value) -}}
+{{- /* Helm reads every number as a float, which toString writes as 1e+06. */ -}}
+{{- $_ := set $out $key (int64 $value | toString) -}}
+{{- else -}}
 {{- $_ := set $out $key (toString $value) -}}
+{{- end -}}
 {{- end -}}
 {{- $out | toJson -}}
 {{- end -}}

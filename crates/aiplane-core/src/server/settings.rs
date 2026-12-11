@@ -1513,6 +1513,28 @@ fn invalid_reason(invalid: &Invalid) -> &'static str {
 /// The marker row recording what the deployment last seeded for `key`:
 /// `settings.seed:<key>`. The `seed:` segment is not a declared field, so
 /// [`load`] skips these rows.
+/// Whether an operator, not a seed, stored this key or any other field of
+/// its section: a stored row without a seed marker.
+async fn operator_configured(pool: &Pool, key: &str) -> Result<bool, DbError> {
+    let siblings: Vec<&str> = SECTIONS
+        .iter()
+        .find(|section| section.fields.iter().any(|f| f.key == key))
+        .map(|section| section.fields.iter().map(|f| f.key).collect())
+        .unwrap_or_else(|| vec![key]);
+    for sibling in siblings {
+        if app_settings::get(pool, &format!("{PREFIX}{sibling}"))
+            .await?
+            .is_some()
+            && app_settings::get(pool, &seed_marker_key(sibling))
+                .await?
+                .is_none()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn seed_marker_key(key: &str) -> String {
     format!("{PREFIX}seed:{key}")
 }
@@ -1542,7 +1564,11 @@ async fn write_seed_marker(
 /// - No marker and no setting: store the value and write the marker.
 /// - No marker but a setting already stored (an older install, or an admin
 ///   who got there first): keep the setting, write the marker. Upgrading
-///   must never overwrite what an operator configured.
+///   must never overwrite what an operator configured. This holds for the
+///   whole section: once an operator has stored any field of a section
+///   themselves, unmarked keys of that section are not filled in either, as
+///   a half-seeded group (an admin's S3 endpoint with the chart's region,
+///   say) would be a configuration nobody chose.
 /// - Marker equal to the file's value: do nothing. Whatever the admin has
 ///   since changed — or cleared — stands.
 /// - Marker different, including a secret marker that can no longer be
@@ -1566,10 +1592,7 @@ pub async fn seed(
 
         let write_setting = match app_settings::get(pool, &seed_marker_key(key)).await? {
             None => {
-                if app_settings::get(pool, &format!("{PREFIX}{key}"))
-                    .await?
-                    .is_some()
-                {
+                if operator_configured(pool, key).await? {
                     write_seed_marker(pool, crypto, key, value).await?;
                     report.skipped.push(key.clone());
                     false
@@ -2966,6 +2989,49 @@ mod tests {
                 .as_deref(),
             Some("http://runner:9000")
         );
+    }
+
+    #[tokio::test]
+    async fn seeding_does_not_fill_in_a_section_an_admin_configured() {
+        let pool = fresh_pool().await;
+        let crypto = Crypto::ephemeral();
+        // An admin's external S3, with the region left blank on purpose.
+        store(
+            &pool,
+            &crypto,
+            &[
+                pair("chat.s3.enabled", "true"),
+                pair("chat.s3.endpoint", "https://s3.example.com"),
+            ],
+        )
+        .await
+        .unwrap();
+
+        let report = seed(
+            &pool,
+            &crypto,
+            &[
+                pair("chat.s3.endpoint", "http://127.0.0.1:8333"),
+                pair("chat.s3.region", "us-east-1"),
+                pair("sandbox.enabled", "true"),
+            ],
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.written, vec!["sandbox.enabled".to_owned()]);
+
+        let loaded = load(&pool, &crypto).await.unwrap();
+        assert_eq!(
+            loaded.raw("chat.s3.endpoint"),
+            Some("https://s3.example.com")
+        );
+        assert_eq!(loaded.raw("chat.s3.region"), None, "not filled in");
+
+        // A changed file value is still the deployment's decision.
+        let report = seed(&pool, &crypto, &[pair("chat.s3.region", "eu-west-1")])
+            .await
+            .unwrap();
+        assert_eq!(report.written, vec!["chat.s3.region".to_owned()]);
     }
 
     #[tokio::test]

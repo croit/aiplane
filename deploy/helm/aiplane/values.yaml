@@ -362,6 +362,11 @@ s3:
       pullPolicy: IfNotPresent
     port: 8333
     bucket: aiplane
+    # Empty generates a pair on first install and reads it back on upgrades.
+    # That needs Helm to talk to the cluster; if you render manifests instead
+    # (`helm template`, Argo CD), set both here, or every render makes new keys.
+    accessKey: ""
+    secretKey: ""
     resources:
       requests: { cpu: 50m, memory: 128Mi }
       limits: { memory: 1Gi }
@@ -442,6 +447,9 @@ environments:
 #   settings:
 #     sandbox.timeout_secs: 300
 #     chat.ocr.enabled: true
+#
+# With --set, escape the dots in the key:
+#   --set 'settings.sandbox\.timeout_secs=300'
 #
 # They are applied when the gateway starts. A value is written on first
 # install, and again only when you change it here; an edit made in the UI in

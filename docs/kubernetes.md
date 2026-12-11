@@ -486,7 +486,15 @@ offers three ways, chosen with `s3.mode`:
 |---|---|
 | `bundled` (default) | A [SeaweedFS](https://github.com/seaweedfs/seaweedfs) store in the gateway pod. Its data lives under `s3/` on the gateway's volume, so the [backups](#backups-and-restore) of that volume cover it. Every port it opens is bound to the pod's loopback, so only AIplane can reach it. Its keys are generated on first install into Secret `<name>-s3`. |
 | `external` | Your own S3 service (AWS, Ceph RGW, Garage, …). Set `s3.external.endpoint`, `bucket`, `accessKey`, `secretKey` and optionally `region` and `keyPrefix`. The bucket must exist. |
-| `disabled` | The chart configures no storage; set `chat.s3.*` in `/admin/settings` yourself, or leave attachments off. |
+| `disabled` | The chart configures no storage and turns off a store it configured before; set `chat.s3.*` in `/admin/settings` yourself, or leave attachments off. |
+
+An S3 configuration you already made in `/admin/settings` before upgrading to
+this chart is left as it is: the chart fills in no `chat.s3.*` value of a
+section you configured yourself. If you render manifests instead of letting
+Helm talk to the cluster (`helm template`, Argo CD), set
+`s3.bundled.accessKey` and `s3.bundled.secretKey`, for the same reason as the
+session key: without the cluster to read them back from, every render would
+generate new keys.
 
 Moving from `bundled` to `external` later does not copy existing attachments;
 copy the bucket with any S3 tool first if you need them.

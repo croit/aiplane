@@ -58,3 +58,5 @@ environments:
 
 settings:
   sandbox.timeout_secs: 300
+  chat.ocr.max_pages: 1000000
+  feedback.labels: [bug, ux]
