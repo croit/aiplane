@@ -38,3 +38,23 @@ ocr:
   image:
     repository: registry.example.com/aiplane-ocr
   vllmBaseUrl: http://unlimited-ocr.example.svc:8000/v1
+
+s3:
+  mode: external
+  external:
+    endpoint: https://s3.example.com
+    bucket: aiplane
+    accessKey: example-access
+    secretKey: example-secret
+
+environments:
+  enabled: true
+  environment:
+    image: ghcr.io/croit/aiplane-sandbox@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  runner:
+    nodeSelector: { kubernetes.io/arch: amd64 }
+  workerPool:
+    nodeSelector: { kubernetes.io/arch: amd64 }
+
+settings:
+  sandbox.timeout_secs: 300

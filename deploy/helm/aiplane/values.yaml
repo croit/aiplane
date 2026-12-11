@@ -12,10 +12,11 @@
 #
 #   helm install aiplane ./deploy/helm/aiplane
 #
-# Everything below the gateway itself is off by default, because the product's
-# own defaults are off: sandbox, OCR, ComfyUI and S3 attachments all ship
-# disabled and are turned on in /admin/settings once their backing service
-# exists. Full walkthrough: docs/kubernetes.md.
+# That install already stores chat attachments: an S3 store (SeaweedFS) runs
+# next to the gateway and is preconfigured (`s3`). Persistent agent
+# environments need Agent Substrate in the cluster and are one switch away
+# (`environments`). The MCP and OCR sidecars stay off until you have their
+# backing service. Full walkthrough: docs/kubernetes.md.
 
 # -- Object names. Empty keeps "<release>-aiplane".
 nameOverride: ""
@@ -339,16 +340,112 @@ ocr:
     limits: { memory: 1Gi }
 
 # ---------------------------------------------------------------------------
-# Code sandbox — deliberately NOT part of this chart.
+# S3 storage for chat attachments.
 #
-# The sandbox runner executes model-written code, so it needs a kernel-level
-# boundary (gVisor / Kata) that a generic cluster does not have by default, and
-# the gateway reaches it over plain HTTP at a URL stored in the database. That
-# makes it a setting, not a Kubernetes object: run the runner wherever it can
-# be isolated properly, then point /admin/settings → Code sandbox →
-# `sandbox.runner_url` at it.
+#   bundled  (default) a SeaweedFS store inside the gateway pod. It listens on
+#            the pod's loopback only, keeps its data under `s3/` on the
+#            gateway's volume, and gets credentials generated on first install
+#            (Secret <release>-aiplane-s3, kept on uninstall). Nothing to set up.
+#   external your own S3-compatible service; fill in `external`.
+#   disabled no attachment storage is configured by the chart.
 #
-# docs/kubernetes.md → "Sandbox" walks through the three options and their
-# trade-offs. What you must never do is mount a container socket into a pod to
-# get there.
+# The chart hands the matching chat.s3.* settings to the gateway, which applies
+# them at startup. They show up in /admin/settings like any other setting; a
+# value you change there is kept across upgrades.
 # ---------------------------------------------------------------------------
+s3:
+  mode: bundled
+  bundled:
+    image:
+      repository: chrislusf/seaweedfs
+      tag: "4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f"
+      pullPolicy: IfNotPresent
+    port: 8333
+    bucket: aiplane
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 1Gi }
+  external:
+    # e.g. https://s3.eu-central-1.amazonaws.com or http://rgw.ceph.svc:8080
+    endpoint: ""
+    region: ""
+    bucket: ""
+    keyPrefix: ""
+    # Stored in the chart's settings Secret and sealed in the gateway's
+    # database on first start.
+    accessKey: ""
+    secretKey: ""
+
+# ---------------------------------------------------------------------------
+# Persistent agent environments.
+#
+# Gives personal agents a computer of their own that keeps its files: one
+# gVisor-isolated environment per agent, run on Agent Substrate (ate). Off by
+# default because ate must already run in the cluster; see docs/kubernetes.md
+# → "Agent environments" for what it needs and how to admit the runner there.
+#
+# Turning it on deploys the sandbox runner (environments only, it never starts
+# containers itself), its Service, volume and NetworkPolicy, and an ate
+# WorkerPool, and points the gateway at the runner (sandbox.enabled,
+# sandbox.runner_url).
+# ---------------------------------------------------------------------------
+environments:
+  enabled: false
+  ate:
+    apiUrl: https://api.ate-system.svc:443
+    routerUrl: https://atenet-router.ate-system.svc:443
+    # Empty uses the release namespace.
+    atespace: ""
+    trustBundleSigner: servicedns.podcert.ate.dev/identity
+    trustBundleLabels:
+      podcert.ate.dev/canarying: live
+    identitySigner: podidentity.podcert.ate.dev/identity
+  environment:
+    # The image every environment runs. A chart published by CI already knows
+    # the digest built from its own commit; set this only to override it, as
+    # a full `repository@sha256:<digest>` reference.
+    image: ""
+    repository: ghcr.io/croit/aiplane-sandbox
+    cpuMillicores: 2000
+    memoryBytes: 4294967296
+  runner:
+    image:
+      repository: ghcr.io/croit/aiplane-sandbox-runner
+      # Empty follows the same channel as the gateway (not its `image.tag`).
+      tag: ""
+      pullPolicy: ""
+    # Empty is "<release>-aiplane-sandbox-runner". ate admits the runner by the
+    # SPIFFE id spiffe://<trust domain>/ns/<namespace>/sa/<this name>.
+    serviceAccountName: ""
+    persistence:
+      size: 5Gi
+      # Empty inherits `persistence.storageClass`.
+      storageClass: ""
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { memory: 512Mi }
+    nodeSelector: {}
+    tolerations: []
+  workerPool:
+    # Set false to use a WorkerPool you manage yourself; `name` then names it.
+    create: true
+    name: ""
+    replicas: 1
+    # Keep in step with the ate release running in the cluster.
+    workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1
+    sandboxConfig: gvisor-default
+    nodeSelector: {}
+
+# ---------------------------------------------------------------------------
+# Initial operator settings, keyed as in /admin/settings, e.g.
+#
+#   settings:
+#     sandbox.timeout_secs: 300
+#     chat.ocr.enabled: true
+#
+# They are applied when the gateway starts. A value is written on first
+# install, and again only when you change it here; an edit made in the UI in
+# between is kept. Unknown keys or invalid values stop the gateway with an
+# error naming the key. These win over what `s3` and `environments` set.
+# ---------------------------------------------------------------------------
+settings: {}

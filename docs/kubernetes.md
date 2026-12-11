@@ -3,16 +3,22 @@
 How to run AIplane on Kubernetes with the Helm chart in
 [`deploy/helm/aiplane/`](../deploy/helm/aiplane/).
 
-The deployment is deliberately small: **one pod, one volume, one secret.**
-Everything else — upstream pools, models, groups, the OIDC provider, RAG, tool
-permissions — is configured in the web UI after the first start and stored in
-AIplane's own database. There is no config file and no ConfigMap.
+The deployment is deliberately small: **one pod, one volume.** The pod holds
+AIplane and, next to it, an S3 store for chat attachments, so a default
+install stores uploaded files without any further setup. Everything else —
+upstream pools, models, groups, the OIDC provider, RAG, tool permissions — is
+configured in the web UI after the first start and stored in AIplane's own
+database. There is no config file.
+
+Persistent agent environments, where each personal agent gets a computer that
+keeps its files, are one value away once the cluster runs Agent Substrate
+(ate); see [Agent environments](#agent-environments).
 
 | | |
 |---|---|
-| **Objects a default install creates** | ServiceAccount, Secret, Service, StatefulSet (4) |
+| **Objects a default install creates** | ServiceAccount, three Secrets, Service, StatefulSet, auto-update CronJob |
 | **Required values** | none |
-| **Required secrets** | one, and the chart can generate it |
+| **Required secrets** | none; the chart generates the session key and the S3 keys |
 | **Scaling** | exactly one replica — see [Why one replica](#why-one-replica) |
 
 ---
@@ -196,18 +202,29 @@ Put it wherever your other credentials live. See [Backups](#backups-and-restore)
 
 ---
 
+## What a default install already does
+
+| | |
+|---|---|
+| Chat attachments | Stored in the bundled S3 store and preconfigured (`chat.s3.*` in `/admin/settings`). |
+| Agent environments | Off until `environments.enabled=true`; needs ate in the cluster. |
+| Settings | Whatever the chart preconfigures, and your own `settings:` values, are applied when AIplane starts. A value you later change in `/admin/settings` is kept on upgrades; the chart writes it again only when you change it in the values. |
+
 ## What the chart creates
 
 | Object | Why |
 |---|---|
-| `StatefulSet` (1 replica) | The gateway pod, plus any sidecars you enabled. A StatefulSet rather than a Deployment because its `volumeClaimTemplate` keeps the database on uninstall and its update strategy replaces the pod rather than briefly running two. |
+| `StatefulSet` (1 replica) | The gateway pod, the bundled S3 store, plus any sidecars you enabled. A StatefulSet rather than a Deployment because its `volumeClaimTemplate` keeps the database on uninstall and its update strategy replaces the pod rather than briefly running two. |
 | `PersistentVolumeClaim` (`data-<name>-0`) | `/var/lib/gateway` — the SQLite database and the RAG index store. The image points `AIPLANE_DATA_DIR` here, so this one mount is all the persistence there is. |
 | `Secret` (`<name>-session`) | `AIPLANE_SESSION_KEY`, unless you brought your own. |
+| `Secret` (`<name>-s3`) | Keys of the bundled S3 store, generated on first install and kept on uninstall. |
+| `Secret` (`<name>-settings`) | The settings AIplane applies at startup (`AIPLANE_INITIAL_SETTINGS_FILE`). |
 | `Service` | Port 8080, plus port 8000 when the Google Workspace sidecar is on. |
 | `ServiceAccount` | Identity only. Its token is **not** mounted — nothing in the pod talks to the Kubernetes API. |
 | `PersistentVolumeClaim` (`<name>-gworkspace-oauth`) | Only with the Google Workspace sidecar: its OAuth store, which must survive a container restart. |
 | `Ingress` (optional) | One for AIplane, one more for the Google Workspace sidecar if it needs a public hostname. |
-| `CronJob` + `ServiceAccount`/`Role`/`RoleBinding` | Automatic updates (on by default): a nightly `kubectl rollout restart` of this StatefulSet, and nothing else. |
+| `CronJob` + `ServiceAccount`/`Role`/`RoleBinding` | Automatic updates (on by default): a nightly `kubectl rollout restart` of this StatefulSet (and of the sandbox runner, when environments are on), and nothing else. |
+| Sandbox runner `Deployment`, `Service`, `PersistentVolumeClaim`, `NetworkPolicy`, `ServiceAccount`; ate `WorkerPool` | Only with `environments.enabled=true`. See [Agent environments](#agent-environments). |
 
 The pod runs as uid 1000, non-root, with a read-only root filesystem, all
 capabilities dropped and `seccompProfile: RuntimeDefault`. `fsGroup: 1000` is
@@ -460,6 +477,93 @@ Details and tuning: [`ocr.md`](ocr.md).
 
 ---
 
+## Chat attachments (S3)
+
+Files users attach in a chat are kept in S3-compatible storage. The chart
+offers three ways, chosen with `s3.mode`:
+
+| `s3.mode` | What you get |
+|---|---|
+| `bundled` (default) | A [SeaweedFS](https://github.com/seaweedfs/seaweedfs) store in the gateway pod. Its data lives under `s3/` on the gateway's volume, so the [backups](#backups-and-restore) of that volume cover it. Every port it opens is bound to the pod's loopback, so only AIplane can reach it. Its keys are generated on first install into Secret `<name>-s3`. |
+| `external` | Your own S3 service (AWS, Ceph RGW, Garage, …). Set `s3.external.endpoint`, `bucket`, `accessKey`, `secretKey` and optionally `region` and `keyPrefix`. The bucket must exist. |
+| `disabled` | The chart configures no storage; set `chat.s3.*` in `/admin/settings` yourself, or leave attachments off. |
+
+Moving from `bundled` to `external` later does not copy existing attachments;
+copy the bucket with any S3 tool first if you need them.
+
+## Agent environments
+
+With environments on, an admin can let groups give their personal agents a
+persistent computer: one gVisor-isolated environment per agent, which keeps
+its files between runs ([`agents-environment.md`](agents-environment.md)).
+AIplane runs them on [Agent Substrate](https://github.com/kagent-dev/substrate)
+(ate); the chart adds the sandbox runner that talks to ate and a worker pool
+for the environments.
+
+### What the cluster needs first
+
+- **ate 1.0 or newer**, with its pod-certificate signers (the
+  `substrate-podcert` chart) and the `gvisor-default` sandbox config. The
+  defaults under `environments.ate` match ate's own chart; change them only if
+  your ate runs elsewhere.
+- **Kubernetes pod certificates** (`PodCertificateRequest` and
+  `ClusterTrustBundle` projections), which ate's signers depend on.
+- Two **labels on AIplane's namespace**: `ate.dev/api-access=true`, so the
+  runner may reach ate's API, and Pod Security `privileged`, because ate's
+  gVisor worker pods need it (AIplane and the runner themselves stay
+  rootless):
+
+  ```bash
+  kubectl label ns aiplane ate.dev/api-access=true \
+    pod-security.kubernetes.io/enforce=privileged
+  ```
+
+### Install
+
+```bash
+helm upgrade --install aiplane oci://ghcr.io/croit/charts/aiplane -n aiplane \
+  --reuse-values --set environments.enabled=true
+```
+
+A chart published by CI already knows the environment image built from its
+own commit and pins it by digest. A chart from a git checkout does not; there
+you set `environments.environment.image` to
+`ghcr.io/croit/aiplane-sandbox@sha256:<digest>`.
+
+### Admit the runner at ate
+
+ate only serves identities it knows. The runner authenticates with its pod
+certificate, whose SPIFFE id the install notes print:
+
+```text
+spiffe://cluster.local/ns/<namespace>/sa/<release>-aiplane-sandbox-runner
+```
+
+Add it in the values of your ate release, in both places:
+
+```yaml
+ateApi:
+  authorization:
+    bootstrapOwners:
+      - spiffe://cluster.local/ns/aiplane/sa/aiplane-aiplane-sandbox-runner
+atenetRouter:
+  ingressAllowedSPIFFEIDs:
+    - spiffe://cluster.local/ns/aiplane/sa/aiplane-aiplane-sandbox-runner
+```
+
+### Turn it on for users
+
+The chart already points AIplane at the runner (`sandbox.enabled`,
+`sandbox.runner_url`). In `/admin/groups`, allow the groups that may use
+environments. A user then opens their personal agent → **Environment** →
+**Turn on environment**. The first start pulls the environment image onto a
+worker, which takes a few minutes; later starts are quick.
+
+If an environment shows **Failed**, its message says which side refused.
+**Try again** retries. The runner's log (`kubectl logs deploy/<release>-aiplane-sandbox-runner`)
+names the cause. A permission error from ate means the SPIFFE id above is not
+admitted yet.
+
 ## Sandbox
 
 The code sandbox (`run_in_sandbox`, `generate_document`, `capture_webpage`) is
@@ -469,7 +573,7 @@ The runner executes model-written code, so it needs a kernel-level boundary —
 gVisor or Kata — which a generic cluster does not have by default. And AIplane reaches it over plain HTTP at a URL stored in the database. That makes
 it a *setting*, not a Kubernetes object.
 
-Three ways to get there, simplest first.
+Four ways to get there, simplest first.
 
 ### Option A — run the runner outside the cluster (recommended)
 
@@ -501,7 +605,14 @@ and preserve retirement tombstones when restoring. Use one runner per root
 and monitor volume capacity. See [persistent workspace deployment and recovery](sandbox.md#personal-agent-workspaces).
 
 
-### Option B — pod-per-job inside the cluster
+### Option B — agent environments on ate
+
+Inside the cluster, the supported way to run model-written code is
+[Agent environments](#agent-environments): each personal agent gets its own
+gVisor environment on ate. The per-turn code sandbox outside such an
+environment is not offered there.
+
+### Option C — pod-per-job inside the cluster
 
 The cluster-native shape: the runner creates one Pod per job with
 `runtimeClassName: gvisor`, `/work` and `/tmp` as `emptyDir`, a default-deny
@@ -510,10 +621,10 @@ The cluster-native shape: the runner creates one Pod per job with
 
 **This is not implemented yet** — the runner currently drives a `podman` or
 `docker` CLI. It is a contained piece of work (the backend is a four-method
-trait), but until it exists, Option A is the way to run the sandbox alongside a
+trait), but until it exists, Option A or B is the way to run code alongside a
 Kubernetes gateway.
 
-### Option C — leave it off
+### Option D — leave it off
 
 The chart's default, and the product's. Everything except the three sandbox
 tools works without it.
@@ -564,6 +675,10 @@ StatefulSet, the probes and a 45-second grace period are for.
 | Uploads fail at a certain size | Ingress body-size cap | Raise `proxy-body-size` |
 | `invalid_client: Invalid client_id` on a Google connector | The MCP OAuth store was lost | Confirm the `gworkspace-mcp` subPath is on the volume; users must reconnect once |
 | Sandbox tools missing from the tool list | `sandbox.enabled` off, or no runner reachable | See [Sandbox](#sandbox) |
+| Gateway does not start: "initial settings file … settings key `…` is invalid" | A value under `settings:` (or `s3.external`) is not valid for that setting | Fix the value; the message names the key |
+| Attachments fail to upload with the bundled store | The `s3` container is not running | `kubectl logs aiplane-0 -c s3` |
+| Environment **Failed** with a permission error | The runner's SPIFFE id is not admitted at ate | See [Admit the runner at ate](#admit-the-runner-at-ate) |
+| Runner pod does not start: "preparing SANDBOX_WORK_ROOT" | Its volume is not writable for the runner, or the work root exists with loose permissions | Use a StorageClass that honours `fsGroup`; remove a hand-made `work` directory |
 | AIplane restarted overnight on its own | The auto-update CronJob — working as intended | Move it with `autoUpdate.schedule`, or set `autoUpdate.enabled=false` |
 | A pinned older version came back after a night | Auto-updates re-pulled `:production` | Pin *and* set `autoUpdate.enabled=false` |
 | `helm upgrade` fails with "updates to statefulset spec … are forbidden" after changing `persistence.size` | A StatefulSet's volumeClaimTemplates are immutable | Resize the PVC directly (`kubectl -n … patch pvc data-aiplane-0 …`) if the StorageClass allows expansion, and set the value to match |

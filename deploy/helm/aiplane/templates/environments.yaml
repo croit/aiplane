@@ -1,0 +1,243 @@
+{{- /*
+SPDX-License-Identifier: AGPL-3.0-only
+Copyright (C) 2026 croit GmbH
+
+Persistent agent environments on Agent Substrate (ate).
+
+The sandbox runner here starts no containers itself (SANDBOX_RUNTIME=none): it
+asks ate for one gVisor-isolated actor per agent environment and forwards the
+gateway's runs and file operations to it. It authenticates to ate with its pod
+certificate, whose SPIFFE id ate must admit (NOTES.txt prints it). Its HTTP API
+has no authentication of its own, so the NetworkPolicy admits only the gateway.
+
+Prerequisites outside this chart (docs/kubernetes.md → Agent environments): ate
+with its pod-certificate signers, a gVisor sandbox config, and the namespace
+labels `ate.dev/api-access=true` and Pod Security `privileged` (worker pods).
+*/ -}}
+{{- if .Values.environments.enabled }}
+{{- $e := .Values.environments }}
+{{- $tag := $e.runner.image.tag | default (include "aiplane.channelTag" .) }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "aiplane.runnerServiceAccountName" . }}
+  labels:
+    {{- include "aiplane.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+# Owner records of the agents: every environment request is checked against
+# them, so they must survive restarts. Kept on uninstall, like the gateway's.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "aiplane.runnerName" . }}
+  labels:
+    {{- include "aiplane.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with ($e.runner.persistence.storageClass | default .Values.persistence.storageClass) }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $e.runner.persistence.size | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "aiplane.runnerName" . }}
+  labels:
+    {{- include "aiplane.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  # One ReadWriteOnce volume: never two runners at once.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "aiplane.runnerSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "aiplane.runnerSelectorLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "aiplane.runnerServiceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        # Makes the volume writable for the runner, which then creates its
+        # private work root below it (mode 0700) on first start.
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sandbox-runner
+          image: "{{ $e.runner.image.repository }}:{{ $tag }}"
+          imagePullPolicy: {{ $e.runner.image.pullPolicy | default (include "aiplane.pullPolicyFor" $tag) }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: SANDBOX_RUNTIME
+              value: "none"
+            - name: SANDBOX_BIND
+              value: "0.0.0.0:9000"
+            - name: SANDBOX_WORK_ROOT
+              value: /var/lib/sandbox-runner/work
+            - name: ATE_API_URL
+              value: {{ $e.ate.apiUrl | quote }}
+            - name: ATE_ROUTER_URL
+              value: {{ $e.ate.routerUrl | quote }}
+            - name: ATE_CA_FILE
+              value: /run/substrate-servicedns/trust-bundle.pem
+            - name: ATE_CLIENT_CREDENTIAL_FILE
+              value: /run/substrate-podidentity/credential-bundle.pem
+            - name: ATE_ATESPACE
+              value: {{ $e.ate.atespace | default .Release.Namespace | quote }}
+            - name: ATE_WORKER_SELECTOR
+              value: {{ printf "ate.dev/worker-pool=%s" (include "aiplane.workerPoolName" .) | quote }}
+            - name: ATE_ENVIRONMENT_IMAGE
+              value: {{ include "aiplane.environmentImage" . | quote }}
+            - name: ATE_ENVIRONMENT_CPU_MILLICORES
+              value: {{ $e.environment.cpuMillicores | int | toString | quote }}
+            - name: ATE_ENVIRONMENT_MEMORY_BYTES
+              value: {{ $e.environment.memoryBytes | int64 | toString | quote }}
+            {{- with .Values.logLevel }}
+            - name: RUST_LOG
+              value: {{ . | quote }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 9000
+              protocol: TCP
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 30
+            failureThreshold: 4
+          volumeMounts:
+            - name: work
+              mountPath: /var/lib/sandbox-runner
+            - name: substrate-servicedns
+              mountPath: /run/substrate-servicedns
+              readOnly: true
+            - name: substrate-podidentity
+              mountPath: /run/substrate-podidentity
+              readOnly: true
+          {{- with $e.runner.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        - name: work
+          persistentVolumeClaim:
+            claimName: {{ include "aiplane.runnerName" . }}
+        # ate's trust bundle, and this pod's own certificate. Both are issued
+        # by ate's pod-certificate signers.
+        - name: substrate-servicedns
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: {{ $e.ate.trustBundleSigner }}
+                  {{- with $e.ate.trustBundleLabels }}
+                  labelSelector:
+                    matchLabels:
+                      {{- toYaml . | nindent 22 }}
+                  {{- end }}
+                  path: trust-bundle.pem
+        - name: substrate-podidentity
+          projected:
+            sources:
+              - podCertificate:
+                  signerName: {{ $e.ate.identitySigner }}
+                  keyType: ECDSAP256
+                  credentialBundlePath: credential-bundle.pem
+      {{- with $e.runner.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $e.runner.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "aiplane.runnerName" . }}
+  labels:
+    {{- include "aiplane.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "aiplane.runnerSelectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: 9000
+      targetPort: http
+---
+# The runner acts for whoever reaches it: only this release's gateway may.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "aiplane.runnerName" . }}
+  labels:
+    {{- include "aiplane.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "aiplane.runnerSelectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "aiplane.selectorLabels" . | nindent 14 }}
+      ports:
+        - port: 9000
+          protocol: TCP
+{{- if $e.workerPool.create }}
+---
+# The gVisor workers the environments run on. ate picks the pool by its
+# `ate.dev/worker-pool` label (the runner's ATE_WORKER_SELECTOR) and guards it
+# with a NetworkPolicy of its own.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "aiplane.workerPoolName" . }}-worker
+  labels:
+    {{- include "aiplane.labels" . | nindent 4 }}
+---
+apiVersion: ate.dev/v1
+kind: WorkerPool
+metadata:
+  name: {{ include "aiplane.workerPoolName" . }}
+  labels:
+    {{- include "aiplane.labels" . | nindent 4 }}
+spec:
+  replicas: {{ $e.workerPool.replicas }}
+  workerImage: {{ $e.workerPool.workerImage | quote }}
+  sandboxClasses:
+    - name: gvisor
+      configRef:
+        name: {{ $e.workerPool.sandboxConfig | quote }}
+  template:
+    serviceAccountName: {{ include "aiplane.workerPoolName" . }}-worker
+    {{- with $e.workerPool.nodeSelector }}
+    nodeSelector:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+{{- end }}
+{{- end }}

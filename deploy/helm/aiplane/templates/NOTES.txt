@@ -57,4 +57,24 @@
      Discord           http://localhost:{{ .Values.mcp.discord.port }}/mcp
 {{- end }}
 {{ end }}
+{{- if eq .Values.s3.mode "bundled" }}
+
+Chat attachments are stored in the bundled S3 store (SeaweedFS, inside the
+gateway pod, data under s3/ on its volume). Its keys are in Secret
+{{ include "aiplane.s3SecretName" . }}; back it up with the session key.
+{{- end }}
+{{- if .Values.environments.enabled }}
+
+Agent environments: admit the sandbox runner at ate, or every environment
+fails with a permission error. Its SPIFFE id is
+
+    spiffe://<trust domain>/ns/{{ .Release.Namespace }}/sa/{{ include "aiplane.runnerServiceAccountName" . }}
+
+(<trust domain> is usually cluster.local). Add it to the ate release's
+bootstrap owners and to atenet-router's allowed ingress identities, and make
+sure namespace {{ .Release.Namespace }} carries ate.dev/api-access=true and
+allows privileged pods (the gVisor workers). Then grant groups the agent
+environment permission in /admin/groups. docs/kubernetes.md → Agent environments.
+{{- end }}
+
 Step-by-step guide, day-2 operations and the code sandbox: docs/kubernetes.md

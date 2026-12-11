@@ -339,6 +339,9 @@ jobs:
       contents: read
       packages: write
       id-token: write
+    # The chart pins agent environments to this exact build.
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The gold image is multi-GB (LibreOffice, Chromium, scipy/sklearn/…);
@@ -634,7 +637,13 @@ jobs:
   # the image it defaults to always belong to the same build.
   chart:
     name: helm chart
-    needs: [secrets, ci, version]
+    # sandbox-image runs on pushes only; a pull request still lints the chart
+    # with it skipped, and publishes nothing.
+    needs: [secrets, ci, version, sandbox-image]
+    if: >-
+      !cancelled() && needs.secrets.result == 'success' && needs.ci.result == 'success'
+      && needs.version.result == 'success'
+      && (needs.sandbox-image.result == 'success' || github.event_name == 'pull_request')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -679,8 +688,13 @@ jobs:
         env:
           V: ${{ needs.version.outputs.version }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ENVIRONMENT_DIGEST: ${{ needs.sandbox-image.outputs.digest }}
         run: |
           set -e
+          # The agent environment image built from this commit, by digest:
+          # the runner refuses a movable tag (templates/_helpers.tpl).
+          echo "$ENVIRONMENT_DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'
+          echo "$ENVIRONMENT_DIGEST" > "deploy/helm/$CHART_NAME/environment-image.digest"
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
             CHART_VERSION="$V"
           else

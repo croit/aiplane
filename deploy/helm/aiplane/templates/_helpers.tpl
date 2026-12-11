@@ -128,7 +128,19 @@ So the default is "stay current", and pinning is one value away.
 {{- define "aiplane.imageTag" -}}
 {{- if .Values.image.tag -}}
 {{ .Values.image.tag }}
-{{- else if not (regexMatch "^[0-9]" .Chart.AppVersion) -}}
+{{- else -}}
+{{ include "aiplane.channelTag" . }}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The channel tag alone, without the gateway's own `image.tag` override: what the
+other images built from this repository (the sandbox runner) follow when they
+are not pinned themselves. Pinning the gateway to one digest must not hand that
+digest to a different image.
+*/}}
+{{- define "aiplane.channelTag" -}}
+{{- if not (regexMatch "^[0-9]" .Chart.AppVersion) -}}
 {{ .Chart.AppVersion }}
 {{- else if .Values.autoUpdate.enabled -}}
 production
@@ -150,4 +162,126 @@ Always
 {{- else -}}
 IfNotPresent
 {{- end -}}
+{{- end -}}
+
+{{/*
+Pull policy for a given tag, by the same rule as the gateway's.
+*/}}
+{{- define "aiplane.pullPolicyFor" -}}
+{{- if regexMatch "^(latest|production)$" . -}}
+Always
+{{- else -}}
+IfNotPresent
+{{- end -}}
+{{- end -}}
+
+{{/*
+Bundled S3 (SeaweedFS). Its credentials are generated on first install and read
+back on every upgrade, like the session key, so the store and the gateway keep
+agreeing. They never leave the pod: the store listens on loopback only.
+*/}}
+{{- define "aiplane.s3SecretName" -}}
+{{- printf "%s-s3" (include "aiplane.fullname" .) -}}
+{{- end -}}
+
+{{- define "aiplane.s3Credentials" -}}
+{{- /* Generated once per render and cached: the Secret, the store's identity
+file and the gateway's settings all include this, and must get one pair. */ -}}
+{{- if not (hasKey .Values "__s3Credentials") -}}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace (include "aiplane.s3SecretName" .) -}}
+{{- $data := (($existing | default dict).data) | default dict -}}
+{{- $pair := dict -}}
+{{- if and (index $data "accessKey") (index $data "secretKey") -}}
+{{- $pair = dict "accessKey" (index $data "accessKey" | b64dec) "secretKey" (index $data "secretKey" | b64dec) -}}
+{{- else -}}
+{{- $pair = dict "accessKey" (printf "aiplane%s" (randAlphaNum 13 | lower)) "secretKey" (randAlphaNum 40) -}}
+{{- end -}}
+{{- $_ := set .Values "__s3Credentials" $pair -}}
+{{- end -}}
+{{- index .Values "__s3Credentials" | toJson -}}
+{{- end -}}
+
+{{/*
+Agent environments: names shared by the runner, its Service, the worker pool
+and the settings that point the gateway at them.
+*/}}
+{{- define "aiplane.runnerName" -}}
+{{- printf "%s-sandbox-runner" (include "aiplane.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "aiplane.runnerServiceAccountName" -}}
+{{- .Values.environments.runner.serviceAccountName | default (include "aiplane.runnerName" .) -}}
+{{- end -}}
+
+{{- define "aiplane.workerPoolName" -}}
+{{- .Values.environments.workerPool.name | default (include "aiplane.fullname" .) -}}
+{{- end -}}
+
+{{- define "aiplane.runnerSelectorLabels" -}}
+app.kubernetes.io/name: {{ include "aiplane.name" . }}-sandbox-runner
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
+{{- define "aiplane.runnerUrl" -}}
+{{- printf "http://%s.%s.svc:9000" (include "aiplane.runnerName" .) .Release.Namespace -}}
+{{- end -}}
+
+{{/*
+The image every agent environment runs. The runner only accepts it pinned by
+digest. A published chart carries the digest of the image built from its own
+commit in `environment-image.digest` (CI writes it); a chart from a git
+checkout has none, so the operator names the image there.
+*/}}
+{{- define "aiplane.environmentImage" -}}
+{{- $env := .Values.environments.environment -}}
+{{- if $env.image -}}
+{{- $env.image -}}
+{{- else -}}
+{{- $digest := .Files.Get "environment-image.digest" | trim -}}
+{{- if not $digest -}}
+{{- fail "environments.environment.image is required: this chart was not published by CI, so it does not know the digest of the environment image. Set it to ghcr.io/croit/aiplane-sandbox@sha256:<digest>." -}}
+{{- end -}}
+{{- printf "%s@%s" $env.repository $digest -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Settings the gateway applies at startup (AIPLANE_INITIAL_SETTINGS_FILE): what
+the bundled components need, then the operator's own `settings`, which win.
+The gateway writes a value once and again only when the deployment changes it,
+so an admin's later edit in /admin/settings is never overwritten.
+*/}}
+{{- define "aiplane.initialSettings" -}}
+{{- $out := dict -}}
+{{- if eq .Values.s3.mode "bundled" -}}
+{{- $creds := include "aiplane.s3Credentials" . | fromJson -}}
+{{- $_ := set $out "chat.s3.enabled" "true" -}}
+{{- $_ := set $out "chat.s3.endpoint" (printf "http://127.0.0.1:%v" .Values.s3.bundled.port) -}}
+{{- $_ := set $out "chat.s3.region" "us-east-1" -}}
+{{- $_ := set $out "chat.s3.bucket" .Values.s3.bundled.bucket -}}
+{{- $_ := set $out "chat.s3.access_key" $creds.accessKey -}}
+{{- $_ := set $out "chat.s3.secret_key" $creds.secretKey -}}
+{{- else if eq .Values.s3.mode "external" -}}
+{{- $e := .Values.s3.external -}}
+{{- if not (and $e.endpoint $e.bucket $e.accessKey $e.secretKey) -}}
+{{- fail "s3.mode=external needs s3.external.endpoint, bucket, accessKey and secretKey" -}}
+{{- end -}}
+{{- $_ := set $out "chat.s3.enabled" "true" -}}
+{{- $_ := set $out "chat.s3.endpoint" $e.endpoint -}}
+{{- $_ := set $out "chat.s3.region" ($e.region | default "us-east-1") -}}
+{{- $_ := set $out "chat.s3.bucket" $e.bucket -}}
+{{- with $e.keyPrefix }}{{ $_ := set $out "chat.s3.key_prefix" . }}{{ end -}}
+{{- $_ := set $out "chat.s3.access_key" $e.accessKey -}}
+{{- $_ := set $out "chat.s3.secret_key" $e.secretKey -}}
+{{- else if ne .Values.s3.mode "disabled" -}}
+{{- fail "s3.mode must be bundled, external or disabled" -}}
+{{- end -}}
+{{- if .Values.environments.enabled -}}
+{{- $_ := set $out "sandbox.enabled" "true" -}}
+{{- $_ := set $out "sandbox.runner_url" (include "aiplane.runnerUrl" .) -}}
+{{- end -}}
+{{- range $key, $value := .Values.settings -}}
+{{- $_ := set $out $key (toString $value) -}}
+{{- end -}}
+{{- $out | toJson -}}
 {{- end -}}
