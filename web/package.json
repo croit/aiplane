@@ -31,7 +31,7 @@
 	"dependencies": {
 		"@zumer/snapdom": "^3.8.3",
 		"dompurify": "^3.5.0",
-		"marked": "^18.3.0"
+		"marked": "^18.4.0"
 	},
 	"overrides": {
 		"postcss-selector-parser": "7.1.6",
