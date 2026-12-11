@@ -58,3 +58,4 @@ __pycache__/
 # Paseo's workspace file: host paths and per-machine settings for whoever runs
 # agents in this checkout. Not project configuration.
 paseo.json
+deploy/helm/aiplane/environment-image.digest

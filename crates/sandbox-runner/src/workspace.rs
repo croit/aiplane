@@ -648,6 +648,25 @@ fn cstring(value: &str) -> Result<CString, WorkspaceError> {
     CString::new(value).map_err(|_| WorkspaceError::InvalidPath("NUL-containing filename"))
 }
 
+/// Creates the work root as a private directory when it does not exist yet,
+/// then checks that it is private. A fresh volume (a Kubernetes PVC, say)
+/// mounts its root with group or world access, so the deployment points
+/// `SANDBOX_WORK_ROOT` at a subdirectory and lets the runner create it with
+/// the mode it insists on instead of needing an init step that runs chmod.
+/// An existing directory is never repaired: an unsafe one stays an error.
+pub fn prepare_root(path: &Path) -> Result<(), WorkspaceError> {
+    let parent = path
+        .parent()
+        .ok_or(WorkspaceError::InvalidPath("noncanonical storage root"))?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(WorkspaceError::InvalidPath("noncanonical storage root"))?;
+    let parent = open_root(parent)?;
+    let root = directory(&parent, name, true)?;
+    require_private(&root)
+}
+
 fn open_root(path: &Path) -> Result<File, WorkspaceError> {
     let initial = cstring(if path.is_absolute() { "/" } else { "." })?;
     let mut root = open_fd(
@@ -1112,6 +1131,31 @@ mod tests {
 
     static NEXT: AtomicU64 = AtomicU64::new(0);
     const AGENT: &str = "12345678-1234-4234-8234-123456789abc";
+
+    #[test]
+    fn a_missing_work_root_is_created_private() {
+        let fixture = Fixture::new();
+        let root = fixture.0.join("work");
+        prepare_root(&root).unwrap();
+        let mode = fs::metadata(&root).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+        // A second start finds it and accepts it.
+        prepare_root(&root).unwrap();
+    }
+
+    #[test]
+    fn an_existing_shared_work_root_is_refused_not_repaired() {
+        let fixture = Fixture::new();
+        let root = fixture.0.join("work");
+        fs::create_dir(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(
+            prepare_root(&root),
+            Err(WorkspaceError::UnsafeEntry)
+        ));
+        let mode = fs::metadata(&root).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755);
+    }
 
     struct Fixture(PathBuf);
 

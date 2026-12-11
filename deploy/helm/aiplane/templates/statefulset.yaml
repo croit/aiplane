@@ -45,10 +45,12 @@ spec:
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- with .Values.podAnnotations }}
       annotations:
+        # Restart on a changed settings file: the gateway applies it at startup.
+        checksum/settings: {{ include "aiplane.initialSettings" . | sha256sum }}
+        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
-      {{- end }}
+        {{- end }}
     spec:
       serviceAccountName: {{ include "aiplane.serviceAccountName" . }}
       # Nothing in this pod talks to the Kubernetes API.
@@ -105,6 +107,10 @@ spec:
             - name: AIPLANE_TRUSTED_PROXIES
               value: {{ . | quote }}
             {{- end }}
+            {{- if include "aiplane.initialSettings" . | fromJson }}
+            - name: AIPLANE_INITIAL_SETTINGS_FILE
+              value: /etc/aiplane/initial-settings.json
+            {{- end }}
             {{- with .Values.logLevel }}
             - name: RUST_LOG
               value: {{ . | quote }}
@@ -142,10 +148,65 @@ spec:
             # a scratch directory.
             - name: tmp
               mountPath: /tmp
+            {{- if include "aiplane.initialSettings" . | fromJson }}
+            - name: initial-settings
+              mountPath: /etc/aiplane
+              readOnly: true
+            {{- end }}
           {{- with .Values.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+
+        {{- if eq .Values.s3.mode "bundled" }}
+        # Bundled S3 for chat attachments (SeaweedFS). Every port it opens is
+        # bound to the pod's loopback: only the gateway next to it can reach
+        # it, so its unauthenticated internal ports never face the network and
+        # it needs no Service or NetworkPolicy. Its data lives under `s3/` on
+        # the gateway's own volume.
+        - name: s3
+          image: "{{ .Values.s3.bundled.image.repository }}:{{ .Values.s3.bundled.image.tag }}"
+          imagePullPolicy: {{ .Values.s3.bundled.image.pullPolicy }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          args:
+            - mini
+            - -dir=/data
+            - -ip=127.0.0.1
+            - -ip.bind=127.0.0.1
+            - -s3.port={{ .Values.s3.bundled.port }}
+            - -admin.ui=false
+            - -admin.allowInsecureBind=false
+            - -webdav=false
+            - -mq.broker=false
+            - -vector=false
+            - -s3.port.iceberg=0
+            - -s3.port.lance=0
+            - -s3.iam=false
+            - -s3.config=/etc/seaweedfs/s3.json
+            - -bucket={{ .Values.s3.bundled.bucket }}
+          # No probe: the kubelet probes from the node, which cannot reach the
+          # pod's loopback. A store that exits is restarted by the kubelet.
+          volumeMounts:
+            - name: data
+              mountPath: /data
+              subPath: s3
+            - name: s3-config
+              mountPath: /etc/seaweedfs
+              readOnly: true
+            - name: tmp-s3
+              mountPath: /tmp
+          {{- with .Values.s3.bundled.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        {{- end }}
 
         {{- if .Values.mcp.googleWorkspace.enabled }}
         - name: gworkspace-mcp
@@ -291,6 +352,24 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- if include "aiplane.initialSettings" . | fromJson }}
+        - name: initial-settings
+          secret:
+            secretName: {{ include "aiplane.fullname" . }}-settings
+            items:
+              - key: initial-settings.json
+                path: initial-settings.json
+        {{- end }}
+        {{- if eq .Values.s3.mode "bundled" }}
+        - name: tmp-s3
+          emptyDir: {}
+        - name: s3-config
+          secret:
+            secretName: {{ include "aiplane.s3SecretName" . }}
+            items:
+              - key: s3.json
+                path: s3.json
+        {{- end }}
         {{- if .Values.mcp.googleWorkspace.enabled }}
         - name: tmp-gworkspace
           emptyDir: {}

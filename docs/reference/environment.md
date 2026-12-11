@@ -17,6 +17,7 @@ settings are stored in the database and edited through the application.
 | `PORT` | `8080` | Listen port. Invalid values are warned about and fall back to the default. |
 | `AIPLANE_PUBLIC_URL` | No environment override | Public URL fallback before setup stores the configured URL. Useful behind a reverse proxy. |
 | `AIPLANE_BOOTSTRAP_ADMIN_GROUPS` | Empty | Comma-separated verified claim values that grant bootstrap administrator access. Does not replace OIDC authentication. |
+| `AIPLANE_INITIAL_SETTINGS_FILE` | Unset | Path to a JSON object of initial operator settings, keyed by the field keys shown at `/admin/settings` (for example `sandbox.runner_url`). Every value is validated before anything is written, and an invalid file stops startup rather than leaving the deployment half-configured. A value is seeded only while its setting is absent, or when the file's value differs from the one last seeded, so a fresh install starts preconfigured without overwriting a value an administrator has set since. |
 | `AIPLANE_TRUSTED_PROXIES` | Empty | Comma-separated proxy IPs/CIDRs allowed to supply forwarded client IPs. Invalid entries fail configuration. |
 | `AIPLANE_ALLOW_PRIVATE_NETWORKS` | False | Outbound network policy for URLs selected by users/models/agent owners. See the policy details below. |
 | `AIPLANE_SOURCE_URL` | `https://github.com/croit/aiplane` | Repository linked by the application's Source link; set to the source of a custom deployment. |

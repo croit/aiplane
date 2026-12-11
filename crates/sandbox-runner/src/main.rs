@@ -166,8 +166,11 @@ fn environments(cfg: &Config) -> anyhow::Result<Environments> {
         return Ok(Environments::Unavailable(WITHOUT_WORK_ROOT));
     };
     let atespace = ate.atespace.clone();
+    let prepared = work_root.clone();
     let runtime = environment::ate::Ate::new(ate, work_root)
         .context("building the ate client from the ATE_* configuration")?;
+    workspace::prepare_root(&prepared)
+        .with_context(|| format!("preparing SANDBOX_WORK_ROOT {}", prepared.display()))?;
     // The operator admits this identity at ate-api and at the router.
     tracing::info!(%atespace, spiffe_id = %runtime.spiffe_id(), "agent environments enabled");
     Ok(Environments::Available(Arc::new(runtime)))

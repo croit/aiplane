@@ -535,7 +535,10 @@ trap 'rm -rf "$out"' EXIT
 mise x helm@3.19.0 -- helm lint "$chart"
 mise x helm@3.19.0 -- helm template gw "$chart" > "$out/default.yaml"
 mise x helm@3.19.0 -- helm template gw "$chart" -f "$chart/ci/full-values.yaml" > "$out/full.yaml"
-mise x kubeconform@0.7.0 -- kubeconform -strict -summary "$out/default.yaml" "$out/full.yaml"
+mise x helm@3.19.0 -- helm template gw "$chart" --set environments.enabled=true \
+  --set environments.environment.image=ghcr.io/croit/aiplane-sandbox@sha256:$(printf '0%.0s' $(seq 64)) > "$out/environments.yaml"
+# WorkerPool is ate's own CRD, which kubeconform has no schema for.
+mise x kubeconform@0.7.0 -- kubeconform -strict -summary -skip WorkerPool "$out/default.yaml" "$out/full.yaml" "$out/environments.yaml"
 '''
 
 [tasks.audit]
