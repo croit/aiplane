@@ -30,7 +30,7 @@
 	},
 	"dependencies": {
 		"@zumer/snapdom": "^3.8.3",
-		"dompurify": "^3.5.0",
+		"dompurify": "^3.5.1",
 		"marked": "^18.3.0"
 	},
 	"overrides": {
