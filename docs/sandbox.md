@@ -948,6 +948,12 @@ agent workspace file operations keep working, as they are plain files under
 `SANDBOX_WORK_ROOT`. Never use `local-unsafe` instead: it runs model-written
 code in the runner's own pod, next to the certificate the runner uses at ate.
 
+The work root must be a directory only the runner's user can enter (mode
+`0700`). The root of a freshly mounted volume usually is not, so point
+`SANDBOX_WORK_ROOT` at a subdirectory such as `/var/lib/sandbox-runner/work`:
+the runner creates a missing one with that mode at startup. It never loosens
+or repairs an existing directory; one that others can enter stops the start.
+
 ### Authentication and identity
 
 The runner's connections to ate-api and to the router share one TLS
