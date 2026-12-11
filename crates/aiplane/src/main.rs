@@ -80,6 +80,22 @@ async fn main() -> anyhow::Result<()> {
     if let Err(err) = srv::settings::clear_restart_pending(&db).await {
         tracing::warn!(error = %err, "clearing the pending-restart marker");
     }
+    // Initial operator settings handed over by the deployment (e.g. a Helm
+    // chart bundling S3 credentials or a sandbox runner URL), so a fresh
+    // install starts preconfigured. Runs before the load below, and is fatal
+    // on a bad file: booting on silently-partial seeding would leave the
+    // deployment believing it is configured when it is not. The marker logic
+    // in `seed` is what keeps an upgrade from overwriting an admin's values.
+    let initial_settings_path = std::env::var("AIPLANE_INITIAL_SETTINGS_FILE").unwrap_or_default();
+    if !initial_settings_path.is_empty() {
+        let contents = std::fs::read_to_string(&initial_settings_path)
+            .with_context(|| format!("reading initial settings file `{initial_settings_path}`"))?;
+        let entries = srv::settings::parse_initial_settings(&contents)
+            .with_context(|| format!("initial settings file `{initial_settings_path}`"))?;
+        srv::settings::seed(&db, &crypto, &entries)
+            .await
+            .with_context(|| format!("seeding initial settings from `{initial_settings_path}`"))?;
+    }
     match srv::settings::load(&db, &crypto).await {
         Ok(stored) => srv::settings::apply(&stored, &mut config),
         // Booting on built-in defaults would quietly undo every change an

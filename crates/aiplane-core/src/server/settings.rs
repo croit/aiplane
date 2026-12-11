@@ -1402,6 +1402,214 @@ pub async fn clear(pool: &Pool, key: &str) -> Result<(), DbError> {
     app_settings::delete(pool, &format!("{PREFIX}{key}")).await
 }
 
+// ---------------------------------------------------------------------------
+// Initial settings from the deployment
+// ---------------------------------------------------------------------------
+
+/// Why an initial-settings file was refused before anything was seeded.
+///
+/// Messages name the offending key but never its value: a file can carry
+/// secrets, and a startup error is exactly the kind of line that gets pasted
+/// into a ticket.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum InitialSettingsError {
+    #[error("invalid JSON: {0}")]
+    InvalidJson(String),
+    #[error("the top-level value must be a JSON object")]
+    NotAnObject,
+    #[error("unknown settings key `{0}`")]
+    UnknownKey(String),
+    #[error("settings key `{key}` must be a string, boolean or number")]
+    UnsupportedValueType { key: String },
+    #[error("settings key `{key}` must be \"true\" or \"false\"")]
+    InvalidBool { key: String },
+    #[error("settings key `{key}` must not be empty")]
+    EmptySecret { key: String },
+    #[error("settings key `{key}` is invalid: {reason}")]
+    InvalidValue { key: String, reason: &'static str },
+}
+
+/// What [`seed`] did, key by key.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SeedReport {
+    /// Keys whose setting was (re)written from the initial-settings file.
+    pub written: Vec<String>,
+    /// Keys left alone: the file value was already seeded, or an existing
+    /// setting was kept on the first seed.
+    pub skipped: Vec<String>,
+}
+
+/// Parse and validate an initial-settings file's contents.
+///
+/// The file is a JSON object keyed by declared field keys (no [`PREFIX`]).
+/// Values may be strings, booleans or numbers and are converted to their
+/// text form (`true` → `"true"`, `3` → `"3"`); any other JSON type is
+/// refused, as is a key naming no declared field. Validation then mirrors
+/// the settings editor's save: a [`Kind::Bool`] must be `"true"` or
+/// `"false"`, a [`Kind::Secret`] must be non-empty, and every other kind
+/// goes through [`FieldSpec::check`] so the normalized result is what
+/// [`seed`] stores. All-or-nothing: the first problem aborts the whole
+/// file, and error messages carry the key but never the value.
+pub fn parse_initial_settings(json: &str) -> Result<Vec<(String, String)>, InitialSettingsError> {
+    let value: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| InitialSettingsError::InvalidJson(e.to_string()))?;
+    let serde_json::Value::Object(object) = value else {
+        return Err(InitialSettingsError::NotAnObject);
+    };
+
+    let mut entries = Vec::with_capacity(object.len());
+    for (key, value) in object {
+        let Some(spec) = field(&key) else {
+            return Err(InitialSettingsError::UnknownKey(key));
+        };
+        let text = match &value {
+            serde_json::Value::String(s) => s.clone(),
+            serde_json::Value::Bool(b) => b.to_string(),
+            serde_json::Value::Number(n) => n.to_string(),
+            _ => {
+                return Err(InitialSettingsError::UnsupportedValueType { key });
+            }
+        };
+        let normalized = match spec.kind {
+            Kind::Bool => {
+                if text == "true" || text == "false" {
+                    text
+                } else {
+                    return Err(InitialSettingsError::InvalidBool { key });
+                }
+            }
+            Kind::Secret => {
+                if text.is_empty() {
+                    return Err(InitialSettingsError::EmptySecret { key });
+                }
+                text
+            }
+            _ => spec
+                .check(&text)
+                .map_err(|invalid| InitialSettingsError::InvalidValue {
+                    key: key.clone(),
+                    reason: invalid_reason(&invalid),
+                })?,
+        };
+        entries.push((key, normalized));
+    }
+    Ok(entries)
+}
+
+/// The static reason [`FieldSpec::check`] refused a value, without quoting
+/// the value itself — a refused network entry is the value's own text, and
+/// an initial-settings error must never echo what it was handed.
+fn invalid_reason(invalid: &Invalid) -> &'static str {
+    match invalid {
+        Invalid::NotWholeNumber => "not a whole number",
+        Invalid::Negative => "must not be negative",
+        Invalid::NotNumber => "not a number",
+        Invalid::NotChoice => "not one of the allowed choices",
+        Invalid::NotIpNetwork(_) => "contains an entry that is not an IP address or CIDR network",
+        Invalid::NotHttpUrl => "not an absolute http or https URL",
+    }
+}
+
+/// The marker row recording what the deployment last seeded for `key`:
+/// `settings.seed:<key>`. The `seed:` segment is not a declared field, so
+/// [`load`] skips these rows.
+fn seed_marker_key(key: &str) -> String {
+    format!("{PREFIX}seed:{key}")
+}
+
+/// Record `value` as the last-seeded value for `key`, sealing it first for
+/// a secret — a marker must never hold a secret (or a hash of one) in the
+/// clear either.
+async fn write_seed_marker(
+    pool: &Pool,
+    crypto: &Crypto,
+    key: &str,
+    value: &str,
+) -> Result<(), DbError> {
+    let stored = match field(key).map(|f| f.kind) {
+        Some(Kind::Secret) => crypto.seal_to_string(value)?,
+        _ => value.to_owned(),
+    };
+    app_settings::set(pool, &seed_marker_key(key), &stored).await
+}
+
+/// Seed already-validated `(key, normalized value)` pairs from
+/// [`parse_initial_settings`] into the settings rows.
+///
+/// A marker row (`settings.seed:<key>`) remembers the value the deployment
+/// last seeded, which is what keeps this from fighting the administrator:
+///
+/// - No marker and no setting: store the value and write the marker.
+/// - No marker but a setting already stored (an older install, or an admin
+///   who got there first): keep the setting, write the marker. Upgrading
+///   must never overwrite what an operator configured.
+/// - Marker equal to the file's value: do nothing. Whatever the admin has
+///   since changed — or cleared — stands.
+/// - Marker different, including a secret marker that can no longer be
+///   opened: the deployment changed its mind on purpose, so store the new
+///   value and update the marker.
+///
+/// Secrets are sealed exactly as [`store`] seals them, and their markers
+/// are sealed too. Logs name keys only, never values.
+pub async fn seed(
+    pool: &Pool,
+    crypto: &Crypto,
+    entries: &[(String, String)],
+) -> Result<SeedReport, DbError> {
+    let mut report = SeedReport::default();
+    for (key, value) in entries {
+        let Some(spec) = field(key) else {
+            tracing::warn!(key = %key, "refusing to seed an unknown setting");
+            report.skipped.push(key.clone());
+            continue;
+        };
+
+        let write_setting = match app_settings::get(pool, &seed_marker_key(key)).await? {
+            None => {
+                if app_settings::get(pool, &format!("{PREFIX}{key}"))
+                    .await?
+                    .is_some()
+                {
+                    write_seed_marker(pool, crypto, key, value).await?;
+                    report.skipped.push(key.clone());
+                    false
+                } else {
+                    true
+                }
+            }
+            Some(raw) => {
+                let seeded = if spec.kind == Kind::Secret {
+                    crypto.open_from_string(&raw)
+                } else {
+                    Some(raw)
+                };
+                if seeded.as_deref() == Some(value.as_str()) {
+                    report.skipped.push(key.clone());
+                    false
+                } else {
+                    // A different seeded value — or a secret marker that
+                    // cannot be opened counts as different.
+                    true
+                }
+            }
+        };
+        if !write_setting {
+            continue;
+        }
+
+        store(pool, crypto, &[(key.clone(), value.clone())]).await?;
+        write_seed_marker(pool, crypto, key, value).await?;
+        tracing::info!(key = %key, "seeded initial setting");
+        report.written.push(key.clone());
+    }
+    tracing::info!(
+        written = report.written.len(),
+        skipped = report.skipped.len(),
+        "seeded initial settings"
+    );
+    Ok(report)
+}
+
 /// Every field's current value, as text, taken from `config`.
 ///
 /// The inverse of [`apply`], and what [`effective`] renders the editor from.
@@ -2609,5 +2817,415 @@ mod tests {
         assert_eq!(config.gateway.session_ttl_days, 3);
         assert_eq!(config.gateway.session_absolute_max_days, 14);
         assert!(config.gateway.allow_impersonation);
+    }
+
+    async fn fresh_pool() -> Pool {
+        crate::server::db::open(std::path::Path::new(":memory:"))
+            .await
+            .unwrap()
+    }
+
+    fn pair(key: &str, value: &str) -> (String, String) {
+        (key.to_owned(), value.to_owned())
+    }
+
+    #[test]
+    fn parse_initial_settings_accepts_scalars_and_normalizes() {
+        let mut entries = parse_initial_settings(
+            r#"{
+                "chat.s3.enabled": true,
+                "sandbox.enabled": "false",
+                "chat.ocr.dpi": 300,
+                "chat.compaction.buffer_ratio": 1.5,
+                "gateway.token_ttl_days": "030",
+                "chat.s3.bucket": "attachments",
+                "sandbox.runner_url": " http://runner:9000 "
+            }"#,
+        )
+        .unwrap();
+        entries.sort();
+        assert_eq!(
+            entries,
+            vec![
+                pair("chat.compaction.buffer_ratio", "1.5"),
+                pair("chat.ocr.dpi", "300"),
+                pair("chat.s3.bucket", "attachments"),
+                pair("chat.s3.enabled", "true"),
+                pair("gateway.token_ttl_days", "30"),
+                pair("sandbox.enabled", "false"),
+                pair("sandbox.runner_url", "http://runner:9000"),
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_initial_settings_rejects_an_unknown_key_without_echoing_its_value() {
+        let err = parse_initial_settings(r#"{"no.such.key": "should-not-appear"}"#).unwrap_err();
+        assert_eq!(
+            err,
+            InitialSettingsError::UnknownKey("no.such.key".to_owned())
+        );
+        assert!(err.to_string().contains("no.such.key"), "{err}");
+        assert!(!err.to_string().contains("should-not-appear"), "{err}");
+    }
+
+    #[test]
+    fn parse_initial_settings_rejects_non_scalar_values() {
+        for json in [
+            r#"{"chat.ocr.enabled": null}"#,
+            r#"{"feedback.labels": ["bug"]}"#,
+            r#"{"chat.ocr.enabled": {"on": true}}"#,
+        ] {
+            let err = parse_initial_settings(json).unwrap_err();
+            assert!(
+                matches!(err, InitialSettingsError::UnsupportedValueType { .. }),
+                "{json}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_initial_settings_rejects_a_non_http_url_without_echoing_its_value() {
+        let err = parse_initial_settings(r#"{"sandbox.runner_url": "runner:9000"}"#).unwrap_err();
+        assert!(matches!(
+            err,
+            InitialSettingsError::InvalidValue {
+                ref key,
+                reason: "not an absolute http or https URL"
+            } if key == "sandbox.runner_url"
+        ));
+        assert!(err.to_string().contains("sandbox.runner_url"), "{err}");
+        assert!(!err.to_string().contains("runner:9000"), "{err}");
+    }
+
+    #[test]
+    fn parse_initial_settings_rejects_an_empty_secret() {
+        let err = parse_initial_settings(r#"{"chat.s3.secret_key": ""}"#).unwrap_err();
+        assert_eq!(
+            err,
+            InitialSettingsError::EmptySecret {
+                key: "chat.s3.secret_key".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn parse_initial_settings_rejects_a_bool_that_is_not_true_or_false() {
+        for json in [
+            r#"{"chat.ocr.enabled": "yes"}"#,
+            r#"{"chat.ocr.enabled": 1}"#,
+        ] {
+            let err = parse_initial_settings(json).unwrap_err();
+            assert!(
+                matches!(err, InitialSettingsError::InvalidBool { .. }),
+                "{json}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_initial_settings_rejects_non_objects_and_invalid_json() {
+        assert_eq!(
+            parse_initial_settings(r#"["chat.ocr.enabled"]"#).unwrap_err(),
+            InitialSettingsError::NotAnObject
+        );
+        assert_eq!(
+            parse_initial_settings(r#""just a string""#).unwrap_err(),
+            InitialSettingsError::NotAnObject
+        );
+        assert!(matches!(
+            parse_initial_settings("{").unwrap_err(),
+            InitialSettingsError::InvalidJson(_)
+        ));
+        assert!(matches!(
+            parse_initial_settings("").unwrap_err(),
+            InitialSettingsError::InvalidJson(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn seeding_writes_when_absent_and_records_the_marker() {
+        let pool = fresh_pool().await;
+        let crypto = Crypto::ephemeral();
+        let entries = parse_initial_settings(
+            r#"{"sandbox.runner_url": "http://runner:9000", "chat.s3.enabled": true}"#,
+        )
+        .unwrap();
+
+        let report = seed(&pool, &crypto, &entries).await.unwrap();
+        assert_eq!(report.written.len(), 2, "{report:?}");
+        assert!(report.skipped.is_empty(), "{report:?}");
+
+        let loaded = load(&pool, &crypto).await.unwrap();
+        assert_eq!(loaded.raw("sandbox.runner_url"), Some("http://runner:9000"));
+        assert_eq!(loaded.raw("chat.s3.enabled"), Some("true"));
+        assert_eq!(
+            app_settings::get(&pool, "settings.seed:sandbox.runner_url")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("http://runner:9000")
+        );
+    }
+
+    #[tokio::test]
+    async fn seeding_does_not_overwrite_an_admin_value_on_first_seed() {
+        let pool = fresh_pool().await;
+        let crypto = Crypto::ephemeral();
+        // An older install or an admin has already configured this.
+        store(
+            &pool,
+            &crypto,
+            &[pair("sandbox.runner_url", "http://admin-runner:9000")],
+        )
+        .await
+        .unwrap();
+
+        let report = seed(
+            &pool,
+            &crypto,
+            &[pair("sandbox.runner_url", "http://runner:9000")],
+        )
+        .await
+        .unwrap();
+        assert!(report.written.is_empty(), "{report:?}");
+        assert_eq!(report.skipped, vec!["sandbox.runner_url".to_owned()]);
+
+        let loaded = load(&pool, &crypto).await.unwrap();
+        assert_eq!(
+            loaded.raw("sandbox.runner_url"),
+            Some("http://admin-runner:9000"),
+            "the admin's value stands"
+        );
+        // …but the marker now records what the deployment tried to seed, so
+        // a later deliberate change in the file still reapplies.
+        assert_eq!(
+            app_settings::get(&pool, "settings.seed:sandbox.runner_url")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("http://runner:9000")
+        );
+    }
+
+    #[tokio::test]
+    async fn seeding_does_not_reapply_after_the_admin_changes_or_clears_a_value() {
+        let pool = fresh_pool().await;
+        let crypto = Crypto::ephemeral();
+        let entries = vec![pair("sandbox.runner_url", "http://runner:9000")];
+        seed(&pool, &crypto, &entries).await.unwrap();
+
+        // The admin changes it; reseeding the same file must respect that.
+        store(
+            &pool,
+            &crypto,
+            &[pair("sandbox.runner_url", "http://admin-runner:9000")],
+        )
+        .await
+        .unwrap();
+        let report = seed(&pool, &crypto, &entries).await.unwrap();
+        assert!(report.written.is_empty(), "{report:?}");
+        assert_eq!(
+            load(&pool, &crypto)
+                .await
+                .unwrap()
+                .raw("sandbox.runner_url"),
+            Some("http://admin-runner:9000")
+        );
+
+        // The admin clears it; reseeding the same file must not resurrect it.
+        clear(&pool, "sandbox.runner_url").await.unwrap();
+        let report = seed(&pool, &crypto, &entries).await.unwrap();
+        assert!(report.written.is_empty(), "{report:?}");
+        assert_eq!(
+            load(&pool, &crypto)
+                .await
+                .unwrap()
+                .raw("sandbox.runner_url"),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn seeding_reapplies_when_the_file_value_changes() {
+        let pool = fresh_pool().await;
+        let crypto = Crypto::ephemeral();
+        seed(
+            &pool,
+            &crypto,
+            &[pair("sandbox.runner_url", "http://runner:9000")],
+        )
+        .await
+        .unwrap();
+        // Even if an admin moved it in between, a *changed* file value is a
+        // deliberate deployment change and wins.
+        store(
+            &pool,
+            &crypto,
+            &[pair("sandbox.runner_url", "http://admin-runner:9000")],
+        )
+        .await
+        .unwrap();
+
+        let report = seed(
+            &pool,
+            &crypto,
+            &[pair("sandbox.runner_url", "http://new-runner:9000")],
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.written, vec!["sandbox.runner_url".to_owned()]);
+        assert_eq!(
+            load(&pool, &crypto)
+                .await
+                .unwrap()
+                .raw("sandbox.runner_url"),
+            Some("http://new-runner:9000")
+        );
+        assert_eq!(
+            app_settings::get(&pool, "settings.seed:sandbox.runner_url")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("http://new-runner:9000")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_seeded_secret_round_trips_sealed_and_its_marker_is_sealed_too() {
+        let pool = fresh_pool().await;
+        let crypto = Crypto::ephemeral();
+        let secret = "seeded-s3-secret-value";
+        let report = seed(&pool, &crypto, &[pair("chat.s3.secret_key", secret)])
+            .await
+            .unwrap();
+        assert_eq!(report.written, vec!["chat.s3.secret_key".to_owned()]);
+
+        let stored = app_settings::get(&pool, "settings.chat.s3.secret_key")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!stored.contains(secret), "settings row: {stored}");
+        let marker = app_settings::get(&pool, "settings.seed:chat.s3.secret_key")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!marker.contains(secret), "marker row: {marker}");
+
+        assert_eq!(
+            load(&pool, &crypto)
+                .await
+                .unwrap()
+                .raw("chat.s3.secret_key"),
+            Some(secret),
+            "load unseals back to the plaintext"
+        );
+
+        // Same file value again: the sealed marker compares equal after
+        // opening, so an admin's later change is respected…
+        store(
+            &pool,
+            &crypto,
+            &[pair("chat.s3.secret_key", "admin-secret")],
+        )
+        .await
+        .unwrap();
+        let report = seed(&pool, &crypto, &[pair("chat.s3.secret_key", secret)])
+            .await
+            .unwrap();
+        assert!(report.written.is_empty(), "{report:?}");
+        assert_eq!(
+            load(&pool, &crypto)
+                .await
+                .unwrap()
+                .raw("chat.s3.secret_key"),
+            Some("admin-secret")
+        );
+
+        // …while a changed file value reseeds, still sealed.
+        let report = seed(
+            &pool,
+            &crypto,
+            &[pair("chat.s3.secret_key", "rotated-secret-value")],
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.written, vec!["chat.s3.secret_key".to_owned()]);
+        assert_eq!(
+            load(&pool, &crypto)
+                .await
+                .unwrap()
+                .raw("chat.s3.secret_key"),
+            Some("rotated-secret-value")
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unopenable_secret_marker_counts_as_different() {
+        let pool = fresh_pool().await;
+        let crypto = Crypto::ephemeral();
+        seed(
+            &pool,
+            &crypto,
+            &[pair("chat.s3.secret_key", "seeded-secret")],
+        )
+        .await
+        .unwrap();
+        // The marker no longer opens (e.g. sealed under a replaced key) and
+        // the admin has since set their own secret.
+        app_settings::set(&pool, "settings.seed:chat.s3.secret_key", "not-sealed")
+            .await
+            .unwrap();
+        store(
+            &pool,
+            &crypto,
+            &[pair("chat.s3.secret_key", "admin-secret")],
+        )
+        .await
+        .unwrap();
+
+        let report = seed(
+            &pool,
+            &crypto,
+            &[pair("chat.s3.secret_key", "seeded-secret")],
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.written, vec!["chat.s3.secret_key".to_owned()]);
+        assert_eq!(
+            load(&pool, &crypto)
+                .await
+                .unwrap()
+                .raw("chat.s3.secret_key"),
+            Some("seeded-secret")
+        );
+    }
+
+    #[tokio::test]
+    async fn marker_rows_are_ignored_by_load() {
+        let pool = fresh_pool().await;
+        let crypto = Crypto::ephemeral();
+        seed(
+            &pool,
+            &crypto,
+            &[
+                pair("sandbox.runner_url", "http://runner:9000"),
+                pair("chat.s3.secret_key", "seeded-secret"),
+            ],
+        )
+        .await
+        .unwrap();
+        // Even a garbage marker must not disturb the load: `seed:` keys are
+        // not fields, so they are skipped before any unsealing is attempted.
+        app_settings::set(&pool, "settings.seed:chat.s3.secret_key", "garbage")
+            .await
+            .unwrap();
+
+        let loaded = load(&pool, &crypto).await.unwrap();
+        assert!(!loaded.values.contains_key("seed:sandbox.runner_url"));
+        assert!(!loaded.values.contains_key("seed:chat.s3.secret_key"));
+        assert_eq!(loaded.raw("seed:sandbox.runner_url"), None);
+        assert_eq!(loaded.raw("sandbox.runner_url"), Some("http://runner:9000"));
+        assert_eq!(loaded.raw("chat.s3.secret_key"), Some("seeded-secret"));
     }
 }
