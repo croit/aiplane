@@ -189,18 +189,36 @@ pub struct Backend {
     detected: RwLock<Detected>,
 }
 
+fn declared_models<'a>(cfg: &'a BackendConfig, pool_models: &'a [String]) -> &'a [String] {
+    if cfg.models.is_empty() {
+        pool_models
+    } else {
+        &cfg.models
+    }
+}
+
+fn discovers_models(cfg: &BackendConfig, declared: &[String]) -> bool {
+    // An empty OpenRouter selection serves nothing. Other unpinned backends
+    // populate their models from the probe.
+    !cfg.provider.is_openrouter() && declared.iter().all(String::is_empty)
+}
+
 impl Backend {
-    /// `pool_models` is the pool-level fallback, applied when this backend
-    /// declares no `models` of its own (backend config wins over pool).
     fn new(cfg: &BackendConfig, pool_models: &[String], pool_kind: PoolKind) -> Self {
-        let fallback = if cfg.models.is_empty() {
-            pool_models
-        } else {
-            &cfg.models
-        };
+        let declared = declared_models(cfg, pool_models);
+        let discovers_models = discovers_models(cfg, declared);
         let config_models: HashSet<String> =
-            fallback.iter().filter(|s| !s.is_empty()).cloned().collect();
-        let aliases = cfg.alias.clone();
+            declared.iter().filter(|s| !s.is_empty()).cloned().collect();
+        let aliases = cfg
+            .alias
+            .iter()
+            .filter(|(_, target)| {
+                target
+                    .as_ref()
+                    .is_none_or(|model| discovers_models || config_models.contains(model))
+            })
+            .map(|(alias, target)| (alias.clone(), target.clone()))
+            .collect();
         let backend = Self {
             priority: cfg.priority.clone(),
             name: cfg.name.clone(),
@@ -211,10 +229,7 @@ impl Backend {
             max_inflight: cfg.max_inflight.max(1),
             health_path: cfg.health_path.clone(),
             extra_headers: cfg.extra_headers.clone(),
-            // OpenRouter never discovers: its catalog is the operator's
-            // selection, and an empty selection means "serve nothing" rather
-            // than "serve the whole account".
-            discovers_models: !cfg.provider.is_openrouter() && config_models.is_empty(),
+            discovers_models,
             pool_kind,
             supports_edit: cfg.supports_edit,
             inflight: AtomicU32::new(0),
@@ -2867,45 +2882,59 @@ impl UpstreamRegistry {
 /// probe-discovered kind (a bare alias on a multi-model backend) is handled by
 /// [`Backend::reevaluate_aliases`]. Two failures refuse startup:
 ///   - an alias name that shadows a real model id declared in config;
-///   - a map-form target that isn't in that backend's configured `models`
-///     (only checkable when the backend declares `models`; otherwise deferred
-///     — the alias just won't resolve until the probe reports the target).
+///   - an explicit target excluded by the backend's configured models in
+///     every pool that could serve the alias.
 fn validate_aliases(pool_configs: &HashMap<String, UpstreamPoolConfig>) -> Result<(), BuildError> {
     // Every real model id config actually names. Probe-discovered ids aren't
     // known at build time, so a collision with one of those can't be caught
     // here — but a real id wins over an alias at resolve time regardless.
     let mut config_ids: HashSet<&str> = HashSet::new();
+    // A DB backend's aliases are shared across its pools, but each pool can
+    // supply a different model list for that backend.
+    let mut eligible_targets = HashSet::new();
     for cfg in pool_configs.values() {
         config_ids.extend(cfg.models.iter().map(String::as_str));
-        for b in &cfg.backend {
-            config_ids.extend(b.models.iter().map(String::as_str));
+        for backend in &cfg.backend {
+            config_ids.extend(backend.models.iter().map(String::as_str));
+            let declared = declared_models(backend, &cfg.models);
+            let discovers = discovers_models(backend, declared);
+            for (alias, target) in &backend.alias {
+                if let Some(target) = target
+                    && (discovers || declared.contains(target))
+                {
+                    eligible_targets.insert((
+                        backend.name.as_str(),
+                        alias.as_str(),
+                        target.as_str(),
+                    ));
+                }
+            }
         }
     }
     for (pool_name, cfg) in pool_configs {
-        for b in &cfg.backend {
-            // This backend's effective config models (backend wins over pool).
-            let declared: &[String] = if b.models.is_empty() {
-                &cfg.models
-            } else {
-                &b.models
-            };
-            for (alias, target) in b.alias.clone() {
+        for backend in &cfg.backend {
+            let declared = declared_models(backend, &cfg.models);
+            for (alias, target) in &backend.alias {
                 if config_ids.contains(alias.as_str()) {
                     return Err(BuildError::AliasCollidesWithModel {
-                        alias,
+                        alias: alias.clone(),
                         pool: pool_name.clone(),
-                        backend: b.name.clone(),
+                        backend: backend.name.clone(),
                     });
                 }
                 if let Some(target) = target
                     && !declared.is_empty()
-                    && !declared.contains(&target)
+                    && !eligible_targets.contains(&(
+                        backend.name.as_str(),
+                        alias.as_str(),
+                        target.as_str(),
+                    ))
                 {
                     return Err(BuildError::AliasTargetUnknown {
-                        alias,
-                        target,
+                        alias: alias.clone(),
+                        target: target.clone(),
                         pool: pool_name.clone(),
-                        backend: b.name.clone(),
+                        backend: backend.name.clone(),
                         declared: declared.to_vec(),
                     });
                 }
@@ -5716,6 +5745,53 @@ mod tests {
     }
 
     #[test]
+    fn explicit_alias_applies_only_to_pools_that_can_serve_its_target() {
+        let backend = backend_alias(
+            "shared",
+            targets(&[("fast", "chat-model"), ("experimental", "new-model")]),
+        );
+        let reg = build(vec![
+            (
+                "chat",
+                pool_config_with_models(PoolKind::Chat, &["chat-model"], vec![backend.clone()]),
+            ),
+            (
+                "transcription",
+                pool_config_with_models(
+                    PoolKind::Transcription,
+                    &["whisper"],
+                    vec![backend.clone()],
+                ),
+            ),
+            (
+                "discovery",
+                pool_config_with_models(PoolKind::Chat, &[], vec![backend]),
+            ),
+        ]);
+        assert_eq!(
+            reg.route("fast", PoolKind::Chat).unwrap().resolved_model(),
+            "chat-model"
+        );
+        assert!(matches!(
+            reg.route("fast", PoolKind::Transcription),
+            Err(RouteError::UnknownModel(_))
+        ));
+        let data = reg.data();
+        assert!(
+            data.pools["transcription"].backends[0]
+                .alias_status()
+                .is_empty()
+        );
+        let discovery = &data.pools["discovery"].backends[0];
+        assert!(discovery.resolve("experimental").is_none());
+        seed_models(&reg, "discovery", 0, &["chat-model", "new-model"]);
+        assert_eq!(
+            discovery.resolve("experimental").as_deref(),
+            Some("new-model")
+        );
+    }
+
+    #[test]
     fn map_alias_does_not_resolve_while_target_unserved() {
         let reg = build(vec![(
             "chat",
@@ -5749,13 +5825,23 @@ mod tests {
     }
 
     #[test]
-    fn map_target_not_in_declared_models_refuses_build() {
-        let mut b = backend_alias("a", targets(&[("smart", "not-served")]));
-        b.models = vec!["glm-4.6".into()];
-        let err = try_build(vec![(
-            "chat",
-            pool_config(PoolKind::Chat, PickerStrategy::RoundRobin, vec![b]),
-        )])
+    fn explicit_alias_target_excluded_by_all_pools_refuses_build() {
+        let mut backend = backend_alias("shared", targets(&[("smart", "not-served")]));
+        backend.models = vec!["glm-4.6".into()];
+        let err = try_build(vec![
+            (
+                "chat",
+                pool_config(
+                    PoolKind::Chat,
+                    PickerStrategy::RoundRobin,
+                    vec![backend.clone()],
+                ),
+            ),
+            (
+                "other-chat",
+                pool_config_with_models(PoolKind::Chat, &["not-served"], vec![backend]),
+            ),
+        ])
         .unwrap_err();
         assert!(
             matches!(err, BuildError::AliasTargetUnknown { .. }),

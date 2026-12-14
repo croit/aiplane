@@ -3784,6 +3784,59 @@ async fn model_aliases_are_edited_in_one_global_view() {
 }
 
 #[tokio::test]
+async fn model_alias_save_accepts_a_target_in_one_of_the_shared_backend_pools() {
+    let (state, cookie) = setup().await;
+    let app = router(state.clone());
+    for (path, payload) in [
+        (
+            "/api/v0/admin/backends",
+            r#"{"name":"or","provider":"openrouter","base_url":"http://127.0.0.1:9/v1"}"#,
+        ),
+        (
+            "/api/v0/admin/pools",
+            r#"{"name":"openrouter-chat","kind":"chat","backends":["or"],"models":["deepseek/deepseek-v4.1-flash-1017"]}"#,
+        ),
+        (
+            "/api/v0/admin/pools",
+            r#"{"name":"openrouter-transcription","kind":"transcription","backends":["or"],"models":["openai/whisper-large-v3-turbo"]}"#,
+        ),
+        (
+            "/api/v0/admin/model-aliases",
+            r#"{"name":"deepseek","targets":[{"backend":"or","target":"deepseek/deepseek-v4.1-flash-1017"}]}"#,
+        ),
+    ] {
+        let response = app
+            .serve(req(Method::PUT, path, &cookie, Some(payload.into())))
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{payload}: {}",
+            body(response).await
+        );
+    }
+
+    let pools = state.upstreams.pools();
+    let chat = pools
+        .iter()
+        .find(|pool| pool.name == "openrouter-chat")
+        .unwrap();
+    let transcription = pools
+        .iter()
+        .find(|pool| pool.name == "openrouter-transcription")
+        .unwrap();
+    let aliases = chat.backends[0].alias_status();
+    assert_eq!(aliases.len(), 1);
+    assert_eq!(aliases[0].name, "deepseek");
+    assert_eq!(
+        aliases[0].target.as_deref(),
+        Some("deepseek/deepseek-v4.1-flash-1017")
+    );
+    assert!(transcription.backends[0].alias_status().is_empty());
+}
+
+#[tokio::test]
 async fn model_alias_validation_names_the_problem() {
     let (state, cookie) = setup().await;
     let app = router(state);

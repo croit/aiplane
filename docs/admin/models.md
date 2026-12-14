@@ -86,7 +86,9 @@ Chat aliases with different reported context windows automatically prefer the sm
 
 The Upstreams details and Alias target rows show the context reported for each backend and model. An explicit quantization reported by the backend takes precedence over the optional **Quantization** field in the backend editor. Leave the field empty to show only reported values. Model names have no effect on the displayed quantization.
 
-The list shows each target's current state: **resolves** when a request would reach a model now, **target not served** when it would not (the model disappeared, or a sole-model binding found zero or several models). A broken target is a warning, not a save error — the alias can be prepared before the model is loaded. An alias name may not collide with a real model id, because the real id always wins and the alias would route nowhere. Each backend appears at most once per alias.
+When a backend belongs to several pools, an explicit alias is available in the pools that list its model or discover and report it. For example, an OpenRouter chat model can have an alias even when the same backend's transcription pool only lists Whisper. If every configured model list for that backend excludes the target and no pool discovers models, the gateway rejects the target.
+
+The list shows each target's current state: **resolves** when a request would reach a model now, **target not served** when it would not (the model disappeared, or a sole-model binding found zero or several models). You can save an alias for a discoverable model before the backend reports it. An alias name may not collide with a real model id, because the real id always wins and the alias would route nowhere. Each backend appears at most once per alias.
 
 The backend editor no longer carries an aliases field; it points here. The **Model catalog** still lists aliases read-only, with the model each resolves to.
 

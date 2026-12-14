@@ -296,7 +296,7 @@ When a request routes through an alias AIplane **rewrites the outgoing request b
 
 ### Alias validation
 
-- **At registry build — refuse to start.** Statically-detectable conflicts: an alias name that collides with a real model id in the topology, or a `name=target` alias whose target isn't in that backend's configured `models`. The gateway logs a clear line and exits non-zero.
+- **At registry build — refuse to start.** An alias name that collides with a real model id in the topology is invalid. If a backend has a nonempty configured model list in any pool, an explicit target must appear in that backend's effective model list in at least one pool or be discoverable there. An explicit alias is attached only to pools that list its target or discover models. The effective model list uses the backend's own list when set and the pool's list otherwise. OpenRouter uses the operator's model selection.
 - **At runtime — log + disable.** A backend's real model set is discovered from its `/models` probe, so some conflicts can't be known at boot. A *bare* alias needs **exactly one** effective model to bind to, and both other counts disable it: more than one is ambiguous (`ERROR` — give it an explicit target), and **zero** means the backend advertises nothing at all (`WARN`), which is almost always a probe that never returned data. Detection runs when the probe updates the model set — on the transition only, not every probe.
 
 ### The two ways an alias goes quiet
