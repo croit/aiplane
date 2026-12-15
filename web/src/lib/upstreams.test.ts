@@ -376,7 +376,7 @@ test('a provider fits only when both prices are under the ceiling', () => {
 	assert.equal(endpointFits(endpoint, null, null), true, 'no ceiling filters nothing');
 });
 
-test('the cheapest provider wins on input price, then output', () => {
+test('the cheapest chat provider wins on output price, then input', () => {
 	const provider = (name: string, prompt: number, completion: number) => ({
 		provider: name,
 		prompt_price: prompt,
@@ -388,9 +388,17 @@ test('the cheapest provider wins on input price, then output', () => {
 		quantization: null,
 		context_length: null
 	});
-	const endpoints = [provider('pricey', 0.2, 0.4), provider('cheap', 0.09, 0.5), provider('tie', 0.09, 0.3)];
-	assert.equal(cheapestEndpoint(endpoints)?.provider, 'tie');
-	assert.equal(cheapestEndpoint([]), null);
+	const endpoints = [
+		provider('Pearl Research', 0.05, 0.30),
+		provider('Relace', 0.08, 0.10),
+		provider('higher input', 0.09, 0.10),
+		provider('over input ceiling', 0.16, 0.01)
+	];
+	const fitting = endpoints.filter((endpoint) => endpointFits(endpoint, 0.15, 0.30));
+	assert.equal(cheapestEndpoint(fitting, 'chat')?.provider, 'Relace');
+	assert.equal(cheapestEndpoint([...fitting].reverse(), 'chat')?.provider, 'Relace');
+	assert.equal(cheapestEndpoint(fitting, 'transcription')?.provider, 'Pearl Research');
+	assert.equal(cheapestEndpoint([], 'chat'), null);
 });
 
 test('a status event updates only the pool band it names', () => {

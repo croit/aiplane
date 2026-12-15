@@ -462,13 +462,12 @@
 		return caps.prompt !== null || caps.completion !== null;
 	}
 
-	/** The providers that still qualify under the draft's ceilings, in the table's order. */
+	/** The providers that still qualify under the draft's ceilings. */
 	function fittingEndpoints(model: OpenRouterModel, entry: Draft): OpenRouterEndpoint[] {
 		const caps = capsOf(entry);
-		const rows = endpointsFor(model).filter((endpoint) =>
+		return endpointsFor(model).filter((endpoint) =>
 			endpointFits(endpoint, caps.prompt, caps.completion)
 		);
-		return sortEndpoints(rows, providerSort);
 	}
 
 	function fittingCount(model: OpenRouterModel, entry: Draft): number {
@@ -709,6 +708,8 @@
 											{#each filtered as model (model.id)}
 												{@const entry = (drafts[kind] ?? {})[model.id]}
 												{#if entry}
+													{@const fitting = fittingEndpoints(model, entry)}
+													{@const cheapest = cheapestEndpoint(fitting, kind)}
 													<tr class={entry.selected ? 'bg-primary/10' : ''} data-testid={`openrouter-model-${model.id}`}>
 														<td class={entry.selected ? 'border-s-2 border-primary' : ''}>
 															<input
@@ -767,9 +768,9 @@
 															</div>
 														</td>
 														<td class="text-xs">
-															{#if model.cheapest_provider}
-																<div class="font-mono">{model.cheapest_provider}</div>
-																<div class="text-base-content/50">{price(model.cheapest_prompt_price, model.price_unit)} / {price(model.cheapest_completion_price, model.price_unit)} {unitSuffix(model.price_unit)}</div>
+															{#if cheapest}
+																<div class="font-mono">{cheapest.provider}</div>
+																<div class="text-base-content/50">{price(cheapest.prompt_price, model.price_unit)} / {price(cheapest.completion_price, model.price_unit)} {unitSuffix(model.price_unit)}</div>
 															{:else}
 																<div class="text-base-content/50">{price(model.prompt_price, model.price_unit)} / {price(model.completion_price, model.price_unit)} {unitSuffix(model.price_unit)}</div>
 															{/if}
@@ -779,11 +780,10 @@
 																{#if endpointsFor(model).length === 0}
 																	<span class="badge badge-ghost badge-xs" title={t('openrouter-price-unknown-hint')}>{t('openrouter-price-unknown')}</span>
 																{:else}
-																	{@const fitting = fittingCount(model, entry)}
-																	{#if fitting === 0}
+																	{#if fitting.length === 0}
 																		<span class="badge badge-warning badge-xs">{t('openrouter-over-ceiling')}</span>
 																	{:else}
-																		<span class="badge badge-success badge-xs">{t('openrouter-providers-fit-short', { fit: fitting, total: endpointsFor(model).length })}</span>
+																		<span class="badge badge-success badge-xs">{t('openrouter-providers-fit-short', { fit: fitting.length, total: endpointsFor(model).length })}</span>
 																	{/if}
 																{/if}
 															{/if}
@@ -791,11 +791,10 @@
 													</tr>
 													{#if openModel === model.id}
 														{@const providers = endpointsFor(model)}
-														{@const visible = fittingEndpoints(model, entry)}
+														{@const visible = sortEndpoints(fitting, providerSort)}
 														{@const hidden = providers.length - visible.length}
 														{@const state = providerStates[model.id] ?? null}
-														{@const cheapest = cheapestEndpoint(visible)}
-														<tr class="bg-base-200/40">
+															<tr class="bg-base-200/40">
 															<td colspan="10" class="p-3">
 																{#if state?.status === 'loading'}
 																	<span class="loading loading-spinner loading-sm"></span>
@@ -862,7 +861,7 @@
 																		{#if cheapest}
 																			<span>{t(unitKey('openrouter-cheapest', model.price_unit), { provider: cheapest.provider, prompt: price(cheapest.prompt_price, model.price_unit), completion: price(cheapest.completion_price, model.price_unit) })}</span>
 																		{/if}
-																		<span class="text-base-content/60">{t('openrouter-providers-fit', { fit: fittingCount(model, entry), total: providers.length })}</span>
+																		<span class="text-base-content/60">{t('openrouter-providers-fit', { fit: fitting.length, total: providers.length })}</span>
 																		{#if cheapest}
 																			<button class="btn btn-xs" type="button" onclick={() => useCheapest(entry, cheapest, model.price_unit)}>{t('openrouter-use-cheapest')}</button>
 																		{/if}
@@ -894,9 +893,10 @@
 								{@const model = models.find((candidate) => candidate.id === openModel) ?? null}
 								{#if model && entry}
 									{@const providers = endpointsFor(model)}
-									{@const visible = fittingEndpoints(model, entry)}
+									{@const fitting = fittingEndpoints(model, entry)}
+								{@const visible = sortEndpoints(fitting, providerSort)}
 									{@const hiddenCount = providers.length - visible.length}
-									{@const cheapest = cheapestEndpoint(visible)}
+									{@const cheapest = cheapestEndpoint(fitting, kind)}
 									<header class="flex items-center gap-2 border-b border-base-300 px-2 py-2">
 										<button class="btn btn-ghost btn-sm" type="button" onclick={() => (openModel = null)}>‹ {t('openrouter-models')}</button>
 										<div class="min-w-0 flex-1">
@@ -933,7 +933,7 @@
 											{/if}
 										</div>
 										<div class="mt-3 flex items-center justify-between gap-2">
-											<span class="text-xs text-base-content/70">{t('openrouter-providers-fit', { fit: fittingCount(model, entry), total: providers.length })}</span>
+											<span class="text-xs text-base-content/70">{t('openrouter-providers-fit', { fit: fitting.length, total: providers.length })}</span>
 											<select class="select select-xs w-auto" value={mobileProviderSort} onchange={(event) => setMobileProviderSort(event.currentTarget.value)} aria-label={t('openrouter-sort')}>
 												<option value="out:asc">{t(unitKey('openrouter-provider-output', model.price_unit))} ↑</option>
 												<option value="out:desc">{t(unitKey('openrouter-provider-output', model.price_unit))} ↓</option>

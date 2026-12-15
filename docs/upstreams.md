@@ -120,7 +120,10 @@ Expanding a model shows its providers filtered live by the ceiling fields
 above: a side left empty does not filter, and every provider the ceilings
 exclude is hidden — the table closes with how many, instead of leaving the
 reader to compare numbers. The row also counts what still fits (`x of y fit`),
-so a ceiling change is visible before the table is opened.
+so a ceiling change is visible before the table is opened. For chat, the
+cheapest eligible provider is the one with the lowest output-token price,
+using input-token price to break ties. **Use the cheapest** copies both rates
+from that provider into the draft ceilings.
 
 Below `sm` the panel never nests the two tables: a kind opens a full-screen
 model list (search, price filter, sort, and All / Selected / Fitting chips),
@@ -152,12 +155,14 @@ shows a separate maximum-price filter for each.
 
 | Strategy | `provider` sent to OpenRouter |
 |---|---|
-| `cheapest` | `sort: "price"` (optional `preferred_min_throughput`) |
+| `cheapest` | `order` preferring the cheapest eligible chat endpoint from the price refresh, or `sort: "price"` when its slug is unavailable. Supports optional `preferred_min_throughput`. |
 | `fastest` | `sort: "throughput"` |
 | `balanced` | no `sort`; OpenRouter's own effective-cost routing |
 
 Every chat request also carries `max_price` for the ceilings that are set,
-plus `require_parameters: true`. The block is **gateway-owned**: unlike the
+plus `require_parameters: true`. OpenRouter can fall back to another provider
+within the ceilings if the preferred endpoint cannot serve the request. The
+block is **gateway-owned**: unlike the
 per-model sampling defaults, a client cannot replace it, because that would
 bypass the ceiling the account is protected by. OpenRouter's
 speech-to-text endpoint does not apply `max_price`, so a duration-priced

@@ -535,17 +535,20 @@ export function endpointFits(
 	);
 }
 
-/** The provider with the lowest input price, then output; null for no providers. */
+/** Chat ranks by output price first. Other kinds rank by input price first. */
 export function cheapestEndpoint(
-	endpoints: readonly OpenRouterEndpoint[]
+	endpoints: readonly OpenRouterEndpoint[],
+	kind: string
 ): OpenRouterEndpoint | null {
+	const [primary, secondary] = kind === 'chat'
+		? (['completion_price', 'prompt_price'] as const)
+		: (['prompt_price', 'completion_price'] as const);
 	let best: OpenRouterEndpoint | null = null;
 	for (const endpoint of endpoints) {
 		if (
 			!best ||
-			endpoint.prompt_price < best.prompt_price ||
-			(endpoint.prompt_price === best.prompt_price &&
-				endpoint.completion_price < best.completion_price)
+			endpoint[primary] < best[primary] ||
+			(endpoint[primary] === best[primary] && endpoint[secondary] < best[secondary])
 		) {
 			best = endpoint;
 		}

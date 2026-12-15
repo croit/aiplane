@@ -492,14 +492,20 @@ pub fn endpoint_allowed(
         && max_completion.is_none_or(|max| endpoint.pricing.completion_price(unit) <= max)
 }
 
-/// The cheapest allowed endpoint, by prompt price then completion price.
+/// The cheapest allowed endpoint. Chat compares completion price first.
+/// Other kinds compare prompt price first.
 pub fn cheapest_allowed<'a>(
     endpoints: &'a [EndpointEntry],
     max_prompt: Option<f64>,
     max_completion: Option<f64>,
     unit: PriceUnit,
+    kind: PoolKind,
     model_id: &str,
 ) -> Option<(&'a EndpointEntry, Allowed)> {
+    let price_key = |price: Allowed| match kind {
+        PoolKind::Chat => (price.completion, price.prompt),
+        _ => (price.prompt, price.completion),
+    };
     endpoints
         .iter()
         .filter(|e| endpoint_allowed(e, max_prompt, max_completion, unit, model_id))
@@ -513,8 +519,8 @@ pub fn cheapest_allowed<'a>(
             )
         })
         .min_by(|a, b| {
-            (a.1.prompt, a.1.completion)
-                .partial_cmp(&(b.1.prompt, b.1.completion))
+            price_key(a.1)
+                .partial_cmp(&price_key(b.1))
                 .unwrap_or(std::cmp::Ordering::Equal)
         })
 }
@@ -686,7 +692,14 @@ pub async fn refresh_backend(
                 continue;
             };
             let (max_prompt, max_completion) = policy.ceilings_in(unit);
-            let cheapest = cheapest_allowed(&endpoints, max_prompt, max_completion, unit, model_id);
+            let cheapest = cheapest_allowed(
+                &endpoints,
+                max_prompt,
+                max_completion,
+                unit,
+                pool.kind,
+                model_id,
+            );
             let is_available = cheapest.is_some();
             if is_available {
                 available.insert(model_id.clone());
@@ -710,11 +723,13 @@ pub async fn refresh_backend(
                 Some((endpoint, allowed)) => (
                     Some(allowed.prompt),
                     Some(allowed.completion),
-                    Some(if endpoint.tag.is_empty() {
-                        endpoint.provider_name.clone()
+                    if !endpoint.tag.is_empty() {
+                        Some(endpoint.tag.as_str())
+                    } else if pool.kind == PoolKind::Chat {
+                        None
                     } else {
-                        endpoint.tag.clone()
-                    }),
+                        Some(endpoint.provider_name.as_str())
+                    },
                 ),
                 None => (None, None, None),
             };
@@ -725,7 +740,7 @@ pub async fn refresh_backend(
                 is_available,
                 prompt,
                 completion,
-                provider.as_deref(),
+                provider,
             )
             .await?;
         }
@@ -903,6 +918,7 @@ mod tests {
             Some(0.30),
             Some(1.20),
             PriceUnit::Token,
+            PoolKind::Chat,
             "acme/chat",
         )
         .unwrap();
@@ -913,10 +929,31 @@ mod tests {
                 Some(0.10),
                 Some(0.10),
                 PriceUnit::Token,
+                PoolKind::Chat,
                 "acme/chat"
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn chat_prefers_the_lowest_output_price_within_both_ceilings() {
+        let endpoints = [
+            endpoint("0.00000005", "0.00000030", "pearl-research/fp4"),
+            endpoint("0.00000008", "0.00000010", "relace/fp4"),
+            endpoint("0.00000009", "0.00000010", "higher-input"),
+            endpoint("0.00000016", "0.00000001", "over-input-ceiling"),
+        ];
+        let cheapest = cheapest_allowed(
+            &endpoints,
+            Some(0.15),
+            Some(0.30),
+            PriceUnit::Token,
+            PoolKind::Chat,
+            "deepseek/deepseek-v4.1-flash-1214",
+        )
+        .unwrap();
+        assert_eq!(cheapest.0.tag, "relace/fp4");
     }
 
     #[test]
@@ -928,6 +965,7 @@ mod tests {
                 Some(0.30),
                 Some(0.50),
                 PriceUnit::Token,
+                PoolKind::Chat,
                 "acme/chat"
             )
             .is_none()
@@ -938,6 +976,7 @@ mod tests {
                 Some(0.30),
                 Some(20.0),
                 PriceUnit::Token,
+                PoolKind::Chat,
                 "acme/chat"
             )
             .is_some()
@@ -950,8 +989,15 @@ mod tests {
             endpoint("0.0000100", "0.0000500", "expensive"),
             endpoint("0.0000002", "0.0000009", "cheap"),
         ];
-        let cheapest =
-            cheapest_allowed(&endpoints, None, None, PriceUnit::Token, "acme/chat").unwrap();
+        let cheapest = cheapest_allowed(
+            &endpoints,
+            None,
+            None,
+            PriceUnit::Token,
+            PoolKind::Chat,
+            "acme/chat",
+        )
+        .unwrap();
         assert_eq!(cheapest.0.tag, "cheap");
         assert!(endpoint_allowed(
             &endpoints[0],
@@ -1000,6 +1046,7 @@ mod tests {
             Some(0.00001),
             None,
             whisper.price_unit(),
+            PoolKind::Transcription,
             &whisper.id,
         )
         .unwrap();

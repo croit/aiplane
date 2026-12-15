@@ -172,15 +172,15 @@ async fn v1_chat_completions_overrides_a_client_provider_block_with_the_openrout
         "mock",
         &OpenRouterPolicyRow {
             model_id: "model-a".into(),
-            max_prompt_price: Some(0.30),
-            max_completion_price: Some(1.20),
+            max_prompt_price: Some(0.15),
+            max_completion_price: Some(0.30),
             price_unit: aiplane_core::server::upstreams::openrouter::PriceUnit::Token,
             strategy: "cheapest".into(),
             min_throughput: Some(40.0),
             available: true,
-            cheapest_prompt_price: Some(0.27),
-            cheapest_completion_price: Some(1.10),
-            cheapest_provider: Some("deepseek".into()),
+            cheapest_prompt_price: Some(0.08),
+            cheapest_completion_price: Some(0.10),
+            cheapest_provider: Some("relace/fp4".into()),
             observed_at: None,
         },
     )
@@ -203,9 +203,10 @@ async fn v1_chat_completions_overrides_a_client_provider_block_with_the_openrout
     let body: serde_json::Value = serde_json::from_slice(&requests.last().unwrap().body).unwrap();
     assert_eq!(
         body["provider"]["max_price"],
-        json!({"prompt": 0.30, "completion": 1.20})
+        json!({"prompt": 0.15, "completion": 0.30})
     );
-    assert_eq!(body["provider"]["sort"], json!("price"));
+    assert_eq!(body["provider"]["order"], json!(["relace/fp4"]));
+    assert!(body["provider"].get("sort").is_none());
     assert_eq!(body["provider"]["preferred_min_throughput"], json!(40.0));
     assert_eq!(body["provider"]["require_parameters"], json!(true));
 }

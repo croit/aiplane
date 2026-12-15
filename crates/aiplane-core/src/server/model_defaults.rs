@@ -78,12 +78,13 @@ async fn apply_openrouter_policy(pool: &Pool, model: &str, body: &mut Value) {
 /// The `provider` object OpenRouter receives. `max_price` is in the model's
 /// billing unit — USD per 1M tokens for chat, USD per audio second for
 /// duration-priced transcription. A missing ceiling omits that side; with no
-/// side left there is no `max_price` at all. OpenRouter's speech-to-text
-/// endpoint does not apply `max_price`, so a duration-priced model only gets
-/// `require_parameters` and the price refresh's own availability gate.
+/// side left there is no `max_price` at all. Duration-priced models use the
+/// price refresh's availability gate because OpenRouter's speech-to-text API
+/// does not apply `max_price`.
 pub fn provider_block(policy: &crate::server::db::upstreams_config::OpenRouterPolicyRow) -> Value {
     let mut provider = serde_json::Map::new();
-    if policy.price_unit == crate::server::upstreams::openrouter::PriceUnit::Token {
+    let token_priced = policy.price_unit == crate::server::upstreams::openrouter::PriceUnit::Token;
+    if token_priced {
         let mut max_price = serde_json::Map::new();
         if let Some(prompt) = policy.max_prompt_price {
             max_price.insert("prompt".into(), serde_json::json!(prompt));
@@ -99,7 +100,15 @@ pub fn provider_block(policy: &crate::server::db::upstreams_config::OpenRouterPo
     provider.insert("require_parameters".into(), Value::Bool(true));
     match policy.strategy.as_str() {
         "cheapest" => {
-            provider.insert("sort".into(), Value::String("price".into()));
+            if let Some(endpoint) = policy
+                .cheapest_provider
+                .as_deref()
+                .filter(|endpoint| token_priced && policy.available && !endpoint.is_empty())
+            {
+                provider.insert("order".into(), serde_json::json!([endpoint]));
+            } else {
+                provider.insert("sort".into(), Value::String("price".into()));
+            }
             if let Some(min) = policy.min_throughput {
                 provider.insert(
                     "preferred_min_throughput".into(),
@@ -470,10 +479,20 @@ only = ["together"]
     }
 
     #[test]
-    fn cheapest_sorts_by_price_and_keeps_a_throughput_floor() {
+    fn cheapest_prefers_the_observed_endpoint_and_keeps_a_throughput_preference() {
         let block = provider_block(&policy("cheapest", Some(40.0)));
-        assert_eq!(block["sort"], json!("price"));
+        assert_eq!(block["order"], json!(["deepseek"]));
+        assert!(block.get("sort").is_none());
         assert_eq!(block["preferred_min_throughput"], json!(40.0));
+    }
+
+    #[test]
+    fn cheapest_uses_openrouter_price_sort_until_an_endpoint_is_observed() {
+        let mut row = policy("cheapest", None);
+        row.cheapest_provider = None;
+        let block = provider_block(&row);
+        assert!(block.get("order").is_none());
+        assert_eq!(block["sort"], json!("price"));
     }
 
     #[test]
@@ -530,6 +549,6 @@ only = ["together"]
             body["provider"]["max_price"],
             json!({"prompt": 0.30, "completion": 1.20})
         );
-        assert_eq!(body["provider"]["sort"], json!("price"));
+        assert_eq!(body["provider"]["order"], json!(["deepseek"]));
     }
 }
