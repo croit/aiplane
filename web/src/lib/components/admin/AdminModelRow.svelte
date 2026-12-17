@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { configuredFacets, pricingUnitFor } from '#lib/admin-models.js';
+	import { configuredFacets } from '#lib/admin-models.js';
 	import type { AdminModel } from '#lib/admin-models.js';
 	import { t } from '#lib/i18n.svelte.js';
 
@@ -16,9 +16,9 @@
 	}
 
 	function priceSummary() {
-		const price = defaults;
+		const price = model.effective_price;
 		if (!price || (price.input_price === null && price.output_price === null && price.cache_read_price === null)) return '—';
-		return `${price.input_price ?? '—'} / ${price.output_price ?? '—'} / ${price.cache_read_price ?? '—'} ${unitLabel(pricingUnitFor(model))}`;
+		return `${price.input_price ?? '—'} / ${price.output_price ?? '—'} / ${price.cache_read_price ?? '—'} ${unitLabel(price.pricing_unit)}`;
 	}
 
 	function contextSummary() {

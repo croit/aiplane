@@ -525,6 +525,32 @@ pub fn cheapest_allowed<'a>(
         })
 }
 
+fn billing_price(
+    pricing: &Pricing,
+    allowed: Allowed,
+    unit: PriceUnit,
+) -> crate::server::db::model_defaults::ModelPrice {
+    use crate::server::db::model_defaults::{ModelPrice, PricingUnit};
+
+    ModelPrice {
+        input_price: pricing
+            .prompt
+            .as_deref()
+            .and_then(parse_price)
+            .map(|_| allowed.prompt),
+        output_price: pricing
+            .completion
+            .as_deref()
+            .and_then(parse_price)
+            .map(|_| allowed.completion),
+        cache_read_price: pricing.cache_read_price(unit),
+        pricing_unit: match unit {
+            PriceUnit::Token => PricingUnit::Tokens,
+            PriceUnit::Second => PricingUnit::Seconds,
+        },
+    }
+}
+
 /// The voice menu a speech pool should offer: the union of the `selected`
 /// models' `supported_voices`, de-duplicated in catalog order.
 pub fn selection_voices(catalog: &[CatalogEntry], selected: &HashSet<String>) -> Vec<String> {
@@ -615,15 +641,14 @@ pub async fn refresh_backend(
             if !known.contains_key(model_id.as_str()) {
                 // The account can no longer see it, or the catalog moved on.
                 // Hide it rather than sending a request OpenRouter will 404.
-                if let Some(policy) = policies.get(model_id) {
+                if policies.contains_key(model_id) {
                     upstreams_config::set_openrouter_availability(
                         db,
                         backend_name,
                         model_id,
                         false,
-                        policy.cheapest_prompt_price,
-                        policy.cheapest_completion_price,
-                        policy.cheapest_provider.as_deref(),
+                        None,
+                        None,
                     )
                     .await?;
                 }
@@ -719,10 +744,9 @@ pub async fn refresh_backend(
                     "OpenRouter model is available under its price ceiling again"
                 );
             }
-            let (prompt, completion, provider) = match cheapest {
+            let (prices, provider) = match cheapest {
                 Some((endpoint, allowed)) => (
-                    Some(allowed.prompt),
-                    Some(allowed.completion),
+                    Some(billing_price(&endpoint.pricing, allowed, unit)),
                     if !endpoint.tag.is_empty() {
                         Some(endpoint.tag.as_str())
                     } else if pool.kind == PoolKind::Chat {
@@ -731,15 +755,14 @@ pub async fn refresh_backend(
                         Some(endpoint.provider_name.as_str())
                     },
                 ),
-                None => (None, None, None),
+                None => (None, None),
             };
             upstreams_config::set_openrouter_availability(
                 db,
                 backend_name,
                 model_id,
                 is_available,
-                prompt,
-                completion,
+                prices,
                 provider,
             )
             .await?;

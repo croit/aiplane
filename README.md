@@ -96,6 +96,7 @@ connect company systems and define who can access models, tools and workflows.
   [Manage access](docs/admin/access.md).
 - 🔑 **Scoped tokens and usage limits.** Issue revocable API tokens, restrict
   model and tool access, set request, token or cost quotas, and review usage.
+  USD deployments can inherit [OpenRouter usage rates](docs/admin/models.md#openrouter-usage-rates).
 - ⚖️ **Data and document classification by ISO 27001, TISAX, BSI or TLP.**
   Rank conversations, uploads and model pools by sensitivity, read document
   labels and stamps, and let a detector raise, confirm or block content that a

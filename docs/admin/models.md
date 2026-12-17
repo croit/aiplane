@@ -121,6 +121,22 @@ allow_fallbacks = false
 
 sends the request to the Together serving of the model and never falls back to another provider. **Clear overrides** removes a chat model's overrides; non-chat model editors expose pricing only.
 
+### OpenRouter usage rates
+
+For deployments that account in USD, leave a price field empty to use the
+rate observed for the cheapest eligible OpenRouter endpoint. The editor shows
+available rates as placeholders and the catalog shows the effective rates
+when serving backends agree. Set a field to `0` to charge zero for that
+component. Clearing a field restores its automatic rate. The same model id
+on another backend uses that backend's applicable prices.
+
+Input, output and cache-read overrides are independent. If the endpoint
+does not publish a separate cache-read rate, cached tokens use the applicable
+input rate. Automatic rates apply to new usage with matching token or duration
+counts. OpenRouter can route to a provider with different charges, so these
+rates are an estimate for AIplane's accounting. In other accounting currencies, enter prices in
+that currency.
+
 ## Set feature defaults
 
 Open **Defaults** and choose the chat, transcription, speech, image or embedding default. The selection saves immediately. Clearing a selection removes the explicit feature default. Defaults choose from the existing model catalog; they do not add backends or grant access. If a feature has no suitable available model, fix its upstream pool before changing the default.
@@ -152,7 +168,7 @@ The selector receives request content. Treat its provider as another processor o
 | Model missing for a user | Pool allowed groups and token model restrictions |
 | Automatic route cannot be added | Available selector and at least two eligible candidate models |
 | Route repeatedly uses fallback | Decision reason, confidence, selector timeout and candidate availability |
-| Cost appears incomplete | Input/output price overrides; the Usage page links each unpriced model to its editor |
+| Cost appears incomplete | The OpenRouter price refresh and input/output price overrides; the Usage page links each unpriced model to its editor |
 
 ## Backend priority forwarding
 

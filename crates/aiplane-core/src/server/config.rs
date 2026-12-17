@@ -356,8 +356,8 @@ pub struct UsageConfig {
     pub retention_days: i64,
     /// Display currency for cost accounting — a short label (ISO code or
     /// symbol) shown next to spend figures on `/usage` and `/admin/models`.
-    /// Purely cosmetic: per-model prices (set in `/admin/models`) are plain
-    /// numbers per 1M tokens and are assumed to share this one currency.
+    /// Manual model prices share this currency. USD accounting can also use
+    /// observed OpenRouter rates.
     /// Default `"USD"`.
     pub currency: String,
 }

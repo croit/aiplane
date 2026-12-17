@@ -155,6 +155,8 @@ export const en: Catalog = {
  "admin-price-in-label": "Price in",
  "admin-price-in-placeholder": "unpriced",
  "admin-price-label": "{cur}/{unit}",
+ "admin-price-openrouter-help": "Empty fields use the current OpenRouter rates shown here. Enter 0 to set a price of zero.",
+ "admin-price-openrouter-placeholder": "OpenRouter · {price} / {unit}",
  "admin-price-out-label": "Price out",
  "admin-price-out-placeholder": "unpriced",
  "admin-price-unit-characters": "character",

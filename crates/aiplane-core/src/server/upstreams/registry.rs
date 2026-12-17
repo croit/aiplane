@@ -1842,6 +1842,25 @@ impl UpstreamRegistry {
         out
     }
 
+    /// Enabled backends that could serve the model, including those
+    /// temporarily unhealthy. Health changes availability, not the rates
+    /// an operator can configure.
+    pub fn pricing_backends(
+        &self,
+        model: &str,
+        kind: PoolKind,
+        access: &PoolAccess,
+    ) -> Vec<String> {
+        self.data()
+            .pools
+            .values()
+            .filter(|pool| pool.kind == kind && access.reaches(pool, model))
+            .flat_map(|pool| pool.backends.iter())
+            .filter(|backend| backend.is_enabled() && backend.serves_model(model))
+            .map(|backend| backend.name.clone())
+            .collect()
+    }
+
     /// Flip one backend's maintenance switch on the **running** registry, by
     /// name. Returns `false` if no backend by that name is registered.
     ///
@@ -5101,6 +5120,14 @@ mod tests {
         assert_eq!(
             reg.serving_pools("m", PoolKind::Chat),
             vec![("local".to_string(), vec!["c".to_string()])]
+        );
+
+        let mut priced = reg.pricing_backends("m", PoolKind::Chat, &PoolAccess::all());
+        priced.sort();
+        assert_eq!(
+            priced,
+            ["a", "b", "c"],
+            "prices include enabled backends while they recover"
         );
 
         // A model nothing serves has no provenance — a leftover override.

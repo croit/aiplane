@@ -547,6 +547,12 @@ pub async fn models_list(State(state): State<Arc<RamaState>>, req: Request) -> R
         .into_iter()
         .map(|d| (d.model_name.clone(), d))
         .collect();
+    let currency = state.config().usage.currency.clone();
+    let prices = match db::model_defaults::load_prices(&state.db, None).await {
+        Ok(prices) => prices,
+        Err(err) => return internal(err),
+    };
+    let access = aiplane_core::server::upstreams::PoolAccess::all();
     let mut models = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for (kind, kind_label) in [
@@ -599,6 +605,15 @@ pub async fn models_list(State(state): State<Arc<RamaState>>, req: Request) -> R
                 .into_iter()
                 .map(|(pool, backends)| ServedByView { pool, backends })
                 .collect();
+            let backends = state.upstreams.pricing_backends(&name, kind, &access);
+            let backends = || backends.iter().map(String::as_str);
+            let openrouter_price = prices
+                .openrouter_price(&name, backends())
+                .map(ModelRateView::from);
+            let effective_price = prices
+                .quote(&name, backends())
+                .price()
+                .map(ModelRateView::from);
             models.push(ModelView {
                 // What the serving backend says this model's context is, if it
                 // says anything. The page puts it beside the operator's own
@@ -612,6 +627,8 @@ pub async fn models_list(State(state): State<Arc<RamaState>>, req: Request) -> R
                 alias_target,
                 served: true,
                 served_by,
+                openrouter_price,
+                effective_price,
                 configured: defaults.is_some(),
                 resolved_reasoning_style: reasoning.as_str(),
                 uses_token_budget: reasoning.budget_enforced(serving.thinking_budget),
@@ -636,6 +653,11 @@ pub async fn models_list(State(state): State<Arc<RamaState>>, req: Request) -> R
             &defaults.model_name,
         );
         models.push(ModelView {
+            effective_price: prices
+                .quote(&defaults.model_name, [])
+                .price()
+                .map(ModelRateView::from),
+            openrouter_price: None,
             name: defaults.model_name.clone(),
             description: defaults.description.clone(),
             kind: "chat",
@@ -679,7 +701,7 @@ pub async fn models_list(State(state): State<Arc<RamaState>>, req: Request) -> R
         ModelsView {
             models,
             all_models: state.upstreams.all_models(),
-            currency: state.config().usage.currency.clone(),
+            currency,
             feature_defaults,
             search: SearchSettingsView {
                 provider: search.provider.as_str(),
@@ -720,9 +742,12 @@ pub struct ModelView {
     /// An upstream pool currently advertises this model. `false` only for
     /// stored overrides of a model nothing serves any more.
     pub served: bool,
+    /// One usable OpenRouter quote for the model editor, when the observed rates agree.
+    pub openrouter_price: Option<ModelRateView>,
+    /// Effective rates when the model's backends agree and the rates share a unit.
+    pub effective_price: Option<ModelRateView>,
     /// The pools routing this name right now, each with the backends behind
-    /// it. Empty when nothing can serve it at this instant — a model nothing
-    /// advertises, or one whose only backend is drained or unhealthy.
+    /// it. Empty when the model is unavailable.
     pub served_by: Vec<ServedByView>,
     /// The model has stored overrides.
     pub configured: bool,
@@ -735,6 +760,25 @@ pub struct ModelView {
     /// The context window the serving backend reports.
     pub detected_context_window: Option<i64>,
     pub defaults: Option<ModelDefaultsView>,
+}
+
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub struct ModelRateView {
+    pub input_price: Option<f64>,
+    pub output_price: Option<f64>,
+    pub cache_read_price: Option<f64>,
+    pub pricing_unit: &'static str,
+}
+
+impl From<db::model_defaults::ModelPrice> for ModelRateView {
+    fn from(price: db::model_defaults::ModelPrice) -> Self {
+        Self {
+            input_price: price.input_price,
+            output_price: price.output_price,
+            cache_read_price: price.cache_read_price,
+            pricing_unit: price.pricing_unit.as_str(),
+        }
+    }
 }
 
 /// One line of a model row's provenance: the pool that routes the model and

@@ -1264,6 +1264,8 @@ pub async fn upsert_openrouter_policy(
                cheapest_completion_price = excluded.cheapest_completion_price,
                cheapest_provider         = excluded.cheapest_provider,
                observed_at               = excluded.observed_at,
+               observed_price_unit       = NULL,
+               cheapest_cache_read_price = NULL,
                updated_at                = excluded.updated_at"#,
     )
     .bind(backend)
@@ -1331,21 +1333,23 @@ pub async fn set_openrouter_availability(
     backend: &str,
     model_id: &str,
     available: bool,
-    cheapest_prompt_price: Option<f64>,
-    cheapest_completion_price: Option<f64>,
+    prices: Option<super::model_defaults::ModelPrice>,
     cheapest_provider: Option<&str>,
 ) -> Result<(), DbError> {
     sqlx::query(
         r#"UPDATE openrouter_model_policies
               SET available = ?, cheapest_prompt_price = ?, cheapest_completion_price = ?,
-                  cheapest_provider = ?, observed_at = ?, updated_at = ?
+                  cheapest_provider = ?, observed_price_unit = ?, cheapest_cache_read_price = ?,
+                  observed_at = ?, updated_at = ?
             WHERE backend_id = (SELECT id FROM backends WHERE name = ?)
               AND model_id = ?"#,
     )
     .bind(available as i64)
-    .bind(cheapest_prompt_price)
-    .bind(cheapest_completion_price)
+    .bind(prices.and_then(|p| p.input_price))
+    .bind(prices.and_then(|p| p.output_price))
     .bind(cheapest_provider)
+    .bind(prices.map(|p| p.pricing_unit.as_str()))
+    .bind(prices.and_then(|p| p.cache_read_price))
     .bind(now_rfc3339())
     .bind(now_rfc3339())
     .bind(backend)

@@ -209,6 +209,16 @@ Examples of its task families:
 
 `POST /api/v0/skills/draft` accepts `{name, goal, steps, stop_conditions, model}` from a signed-in user and returns `{manifest, model, saved:false}`. It requires personal-skill storage, validates the model against the caller's currently offered chat models, and meters generation to that user. It has no tool execution or persistence side effect. `POST /api/v0/skills` saves the reviewed manifest; JSON skill edits must set `overwrite:true`, while a create that collides with an existing personal skill returns `409`.
 
+### Model prices
+
+`GET /api/v0/admin/models` exposes the observed OpenRouter rates in
+`openrouter_price` and the common billable rates in `effective_price`. Both
+are nullable. `defaults` carries the manually configured values. A blank
+price in a model update clears that override.
+
+Token model entries set `price_varies` when their serving backends or billing
+units do not agree on one price.
+
 ### Branding
 
 The operator's company logo, set by an administrator under

@@ -11,6 +11,8 @@
 //!
 //! Schema lives in `migrations/0006_model_defaults.sql`.
 
+use std::collections::HashMap;
+
 use jiff::Timestamp;
 use sqlx::Row;
 use sqlx::sqlite::SqliteRow;
@@ -581,42 +583,207 @@ pub struct ModelPrice {
     pub pricing_unit: PricingUnit,
 }
 
-/// Whether a model with these prices can cost anything: with no price set on
-/// any side, every call settles to 0.
-pub fn charges(input_price: Option<f64>, output_price: Option<f64>) -> bool {
-    input_price.is_some_and(|p| p > 0.0) || output_price.is_some_and(|p| p > 0.0)
+impl ModelPrice {
+    fn has_rates(self) -> bool {
+        self.input_price.is_some() || self.output_price.is_some() || self.cache_read_price.is_some()
+    }
+
+    fn charges(self) -> bool {
+        self.input_price.is_some_and(|price| price > 0.0)
+            || self.output_price.is_some_and(|price| price > 0.0)
+            || (self.pricing_unit == PricingUnit::Tokens
+                && self.cache_read_price.is_some_and(|price| price > 0.0))
+    }
 }
 
-/// Load every priced model's prices into a map, keyed by model name. Rows
-/// with no price on any side are skipped. Called once per flush by the
-/// usage writer to turn token counts into `cost` without a per-row query —
-/// `model_defaults` is small (a handful of rows), so this is cheap.
-pub async fn all_prices(
-    pool: &Pool,
-) -> Result<std::collections::HashMap<String, ModelPrice>, DbError> {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ModelPriceQuote {
+    Unpriced,
+    Single(ModelPrice),
+    Varies,
+}
+
+impl ModelPriceQuote {
+    pub fn price(self) -> Option<ModelPrice> {
+        match self {
+            Self::Single(price) => Some(price),
+            Self::Unpriced | Self::Varies => None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct ModelPrices {
+    manual: HashMap<String, ModelPrice>,
+    openrouter: HashMap<String, HashMap<String, ModelPrice>>,
+}
+
+impl ModelPrices {
+    /// Prices applicable to the backend that actually served an event. If an
+    /// override uses a different unit, keep both rates in their original units.
+    pub(super) fn for_backend(&self, model: &str, backend: &str) -> [Option<ModelPrice>; 2] {
+        let automatic = self
+            .openrouter
+            .get(model)
+            .and_then(|prices| prices.get(backend))
+            .copied();
+        self.with_automatic(model, automatic)
+    }
+
+    fn with_automatic(
+        &self,
+        model: &str,
+        automatic: Option<ModelPrice>,
+    ) -> [Option<ModelPrice>; 2] {
+        let manual = self.manual.get(model).copied();
+        let (Some(manual), Some(automatic)) = (manual, automatic) else {
+            return [manual.or(automatic), None];
+        };
+        if manual.pricing_unit == automatic.pricing_unit {
+            return [
+                Some(ModelPrice {
+                    input_price: manual.input_price.or(automatic.input_price),
+                    output_price: manual.output_price.or(automatic.output_price),
+                    cache_read_price: manual.cache_read_price.or(automatic.cache_read_price),
+                    pricing_unit: manual.pricing_unit,
+                }),
+                None,
+            ];
+        }
+        let remaining = ModelPrice {
+            input_price: manual
+                .input_price
+                .is_none()
+                .then_some(automatic.input_price)
+                .flatten(),
+            output_price: manual
+                .output_price
+                .is_none()
+                .then_some(automatic.output_price)
+                .flatten(),
+            cache_read_price: manual
+                .cache_read_price
+                .is_none()
+                .then_some(automatic.cache_read_price)
+                .flatten(),
+            pricing_unit: automatic.pricing_unit,
+        };
+        [Some(manual), remaining.has_rates().then_some(remaining)]
+    }
+
+    /// The catalog can show one effective price when its serving backends
+    /// agree and the rates share a unit.
+    pub fn quote<'a>(
+        &self,
+        model: &str,
+        backends: impl IntoIterator<Item = &'a str>,
+    ) -> ModelPriceQuote {
+        let mut rates = backends
+            .into_iter()
+            .map(|backend| self.for_backend(model, backend));
+        let first = rates
+            .next()
+            .unwrap_or([self.manual.get(model).copied(), None]);
+        if first[1].is_some() || rates.any(|price| price != first) {
+            return ModelPriceQuote::Varies;
+        }
+        first[0].map_or(ModelPriceQuote::Unpriced, ModelPriceQuote::Single)
+    }
+
+    /// Show the observed rate as an editor placeholder when the OpenRouter
+    /// backends serving the model publish the same rates.
+    pub fn openrouter_price<'a>(
+        &self,
+        model: &str,
+        backends: impl IntoIterator<Item = &'a str>,
+    ) -> Option<ModelPrice> {
+        let prices = self.openrouter.get(model)?;
+        let mut rates = backends
+            .into_iter()
+            .filter_map(|backend| prices.get(backend));
+        let first = rates.next()?;
+        rates.all(|rate| rate == first).then_some(*first)
+    }
+
+    pub fn has_price(&self, model: &str) -> bool {
+        self.manual.contains_key(model) || self.openrouter.contains_key(model)
+    }
+
+    /// Limits are checked before the backend is acquired, so any potentially
+    /// charged serving backend is enough to keep the cost limit in force.
+    pub fn charges(&self, model: &str) -> bool {
+        self.manual.get(model).is_some_and(|price| price.charges())
+            || self.openrouter.get(model).is_some_and(|backends| {
+                backends.keys().any(|backend| {
+                    self.for_backend(model, backend)
+                        .into_iter()
+                        .flatten()
+                        .any(ModelPrice::charges)
+                })
+            })
+    }
+}
+
+/// Read manual prices and eligible OpenRouter observations together. The
+/// usage writer loads them once per flush. A model filter keeps limit checks
+/// scoped to the requested model. Prices from OpenRouter are denominated in
+/// USD, so deployments accounting in another currency use manual prices.
+pub async fn load_prices(pool: &Pool, model: Option<&str>) -> Result<ModelPrices, DbError> {
     let rows = sqlx::query(
-        "SELECT model_name, input_price, output_price, cache_read_price, pricing_unit \
-         FROM model_defaults \
-         WHERE input_price IS NOT NULL OR output_price IS NOT NULL OR cache_read_price IS NOT NULL",
+        "SELECT model_name, NULL AS backend, input_price, output_price, cache_read_price, pricing_unit
+           FROM model_defaults
+          WHERE (?1 IS NULL OR model_name = ?1)
+            AND (input_price IS NOT NULL OR output_price IS NOT NULL OR cache_read_price IS NOT NULL)
+          UNION ALL
+         SELECT p.model_id, b.name, p.cheapest_prompt_price, p.cheapest_completion_price,
+                p.cheapest_cache_read_price, p.observed_price_unit
+           FROM openrouter_model_policies p
+           JOIN backends b ON b.id = p.backend_id
+          WHERE (?1 IS NULL OR p.model_id = ?1)
+            AND upper(COALESCE(NULLIF((
+                SELECT trim(value, char(9, 10, 11, 12, 13, 32))
+                  FROM app_settings WHERE key = 'settings.usage.currency'
+            ), ''), ?2)) = 'USD'
+            AND b.provider = 'openrouter' AND b.enabled = 1 AND p.available = 1
+            AND p.observed_price_unit IS NOT NULL
+            AND EXISTS (
+                SELECT 1 FROM pool_backends pb WHERE pb.backend_id = b.id AND (
+                    EXISTS (SELECT 1 FROM backend_models bm
+                             WHERE bm.backend_id = b.id AND bm.model_id = p.model_id)
+                    OR (
+                        NOT EXISTS (SELECT 1 FROM backend_models bm WHERE bm.backend_id = b.id)
+                        AND EXISTS (SELECT 1 FROM pool_models pm
+                                     WHERE pm.pool_id = pb.pool_id AND pm.model_id = p.model_id)
+                    )
+                )
+            )",
     )
+    .bind(model)
+    .bind(crate::server::config::UsageConfig::default().currency)
     .fetch_all(pool)
     .await?;
-    let mut map = std::collections::HashMap::with_capacity(rows.len());
-    for row in &rows {
+    let mut prices = ModelPrices::default();
+    for row in rows {
         let name: String = row.try_get("model_name")?;
-        map.insert(
-            name,
-            ModelPrice {
-                input_price: row.try_get("input_price")?,
-                output_price: row.try_get("output_price")?,
-                cache_read_price: row.try_get("cache_read_price")?,
-                pricing_unit: PricingUnit::parse(
-                    row.try_get::<String, _>("pricing_unit")?.as_str(),
-                ),
-            },
-        );
+        let price = ModelPrice {
+            input_price: row.try_get("input_price")?,
+            output_price: row.try_get("output_price")?,
+            cache_read_price: row.try_get("cache_read_price")?,
+            pricing_unit: PricingUnit::parse(row.try_get("pricing_unit")?),
+        };
+        if price.has_rates() {
+            if let Some(backend) = row.try_get::<Option<String>, _>("backend")? {
+                prices
+                    .openrouter
+                    .entry(name)
+                    .or_default()
+                    .insert(backend, price);
+            } else {
+                prices.manual.insert(name, price);
+            }
+        }
     }
-    Ok(map)
+    Ok(prices)
 }
 
 /// Drop the row entirely. No-op if it didn't exist — callers don't
@@ -766,6 +933,25 @@ mod tests {
         assert_eq!(row.output_price, Some(15.0));
     }
 
+    #[test]
+    fn price_quotes_use_only_the_supplied_backends() {
+        let rate = ModelPrice {
+            input_price: Some(3.0),
+            ..Default::default()
+        };
+        let prices = ModelPrices {
+            openrouter: HashMap::from([("model".into(), HashMap::from([("or".into(), rate)]))]),
+            ..Default::default()
+        };
+        let quote = prices.quote("model", ["local"]);
+        assert_eq!(quote, ModelPriceQuote::Unpriced);
+        assert!(quote.price().is_none());
+        assert_eq!(prices.quote("model", ["or"]).price(), Some(rate));
+        let quote = prices.quote("model", ["local", "or"]);
+        assert_eq!(quote, ModelPriceQuote::Varies);
+        assert!(quote.price().is_none());
+    }
+
     #[tokio::test]
     async fn all_prices_skips_unpriced_models() {
         let pool = fresh().await;
@@ -781,7 +967,7 @@ mod tests {
             .await
             .unwrap();
 
-        let map = all_prices(&pool).await.unwrap();
+        let map = load_prices(&pool, None).await.unwrap().manual;
         assert_eq!(map.len(), 2);
         assert_eq!(map["cloud"].input_price, Some(3.0));
         assert_eq!(map["cloud"].output_price, Some(15.0));

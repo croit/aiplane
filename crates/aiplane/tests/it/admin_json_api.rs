@@ -2153,6 +2153,125 @@ async fn openrouter_provider_prices_are_read_on_demand() {
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 }
 
+#[tokio::test]
+async fn openrouter_prices_are_visible_without_becoming_manual_overrides() {
+    let upstream = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/models/user"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [{"id": "test/model", "name": "Test", "pricing": {
+                "prompt": "0.000002", "completion": "0.000004"
+            }}]
+        })))
+        .mount(&upstream)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/models/test/model/endpoints"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": {"endpoints": [
+                {"provider_name": "A", "tag": "a", "pricing": {
+                    "prompt": "0.000002", "completion": "0.000004", "input_cache_read": "0.000001"
+                }},
+                {"provider_name": "B", "tag": "b", "pricing": {
+                    "prompt": "0.000001", "completion": "0.000005", "input_cache_read": "0.000002"
+                }}
+            ]}
+        })))
+        .mount(&upstream)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [{"id": "test/model"}]
+        })))
+        .mount(&upstream)
+        .await;
+    let (state, cookie) = setup().await;
+    let app = router(state);
+    for (method, path, payload) in [
+        (
+            Method::PUT,
+            "/api/v0/admin/backends",
+            serde_json::json!({
+                "name": "or", "provider": "openrouter", "base_url": upstream.uri()
+            }),
+        ),
+        (
+            Method::PUT,
+            "/api/v0/admin/pools",
+            serde_json::json!({"name": "or-chat", "kind": "chat", "backends": ["or"]}),
+        ),
+        (
+            Method::POST,
+            "/api/v0/admin/upstreams/openrouter/select",
+            serde_json::json!({
+                "backend": "or", "pool": "or-chat",
+                "models": [{"model": "test/model", "strategy": "cheapest", "price_unit": "token"}]
+            }),
+        ),
+    ] {
+        let selection = method == Method::POST;
+        let response = app
+            .serve(req(method, path, &cookie, Some(payload.to_string())))
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = body(response).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        if selection {
+            let result: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(result["refresh"]["available"], 1, "{body}");
+        }
+    }
+
+    for (override_value, expected_output) in [(None, 4.0), (Some("0"), 0.0), (Some(""), 4.0)] {
+        if let Some(output_price) = override_value {
+            let payload =
+                serde_json::json!({"model_name": "test/model", "output_price": output_price});
+            let response = app
+                .serve(req(
+                    Method::PUT,
+                    "/api/v0/admin/models",
+                    &cookie,
+                    Some(payload.to_string()),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::OK,
+                "{}",
+                body(response).await
+            );
+        }
+        let response = app
+            .serve(req(Method::GET, "/api/v0/admin/models", &cookie, None))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let listed: serde_json::Value = serde_json::from_str(&body(response).await).unwrap();
+        let model = listed["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|model| model["name"] == "test/model")
+            .unwrap();
+        assert_eq!(
+            model["openrouter_price"],
+            serde_json::json!({
+                "input_price": 2.0, "output_price": 4.0, "cache_read_price": 1.0, "pricing_unit": "tokens"
+            })
+        );
+        assert_eq!(model["effective_price"]["output_price"], expected_output);
+        assert!(model["defaults"]["input_price"].is_null());
+        if override_value == Some("0") {
+            assert_eq!(model["defaults"]["output_price"], 0.0);
+        } else {
+            assert!(model["defaults"]["output_price"].is_null());
+        }
+    }
+}
+
 /// The workspace API: memories + scheduled + webhooks CRUD
 /// under /api/v0, session-gated.
 #[tokio::test]

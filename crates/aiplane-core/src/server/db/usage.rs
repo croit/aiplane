@@ -317,23 +317,27 @@ pub async fn insert_batch(pool: &Pool, recs: &[UsageRecord]) -> Result<(), DbErr
     if recs.is_empty() {
         return Ok(());
     }
-    // One small read per flush turns token counts into money without a
-    // per-row query (`model_defaults` holds only a handful of rows). Prices
-    // are resolved here, at settle time, and the resulting `cost` is stored
-    // immutably — a later price change never rewrites historical spend.
-    let prices = super::model_defaults::all_prices(pool).await?;
+    // Rates apply when the batch settles. Later refreshes never rewrite spend.
+    let prices = super::model_defaults::load_prices(pool, None).await?;
     let mut tx = pool.begin().await?;
     for r in recs {
         let created = fmt_ts(r.created_at);
         let day = fmt_day(r.created_at);
-        let cost = compute_cost(
-            prices.get(&r.model),
-            r.prompt_tokens,
-            r.completion_tokens,
-            r.cached_tokens,
-            r.input_units,
-            r.output_units,
-        );
+        let cost: f64 = prices
+            .for_backend(&r.model, &r.backend)
+            .into_iter()
+            .flatten()
+            .map(|price| {
+                compute_cost(
+                    Some(&price),
+                    r.prompt_tokens,
+                    r.completion_tokens,
+                    r.cached_tokens,
+                    r.input_units,
+                    r.output_units,
+                )
+            })
+            .sum();
         sqlx::query(
             "INSERT INTO usage_events
                (id, created_at, user_id, user_email, token_id, token_name,
@@ -1519,6 +1523,86 @@ mod tests {
             .await
             .unwrap();
         assert!((stored - 0.0018).abs() < 1e-9);
+    }
+
+    #[tokio::test]
+    async fn openrouter_rates_fill_blank_prices_for_its_backend_only() {
+        use crate::server::db::model_defaults;
+        let pool = pool().await;
+        sqlx::query(
+            "INSERT INTO backends (id, name, base_url, provider, created_at, updated_at)
+                     VALUES (1, 'or', 'https://openrouter.ai/api/v1', 'openrouter', '', '')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO openrouter_model_policies
+                     (backend_id, model_id, cheapest_prompt_price, cheapest_completion_price,
+                      observed_price_unit, cheapest_cache_read_price, observed_at, created_at, updated_at)
+                     VALUES (1, 'qwen', 3, 10, 'tokens', 1, '2026-06-20T12:00:00Z', '', '')")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        for statement in [
+            "INSERT INTO pools (id, name, kind, created_at, updated_at) VALUES (1, 'chat', 'chat', '', '')",
+            "INSERT INTO pool_backends (pool_id, backend_id) VALUES (1, 1)",
+            "INSERT INTO pool_models (pool_id, model_id) VALUES (1, 'qwen')",
+        ] {
+            sqlx::query(statement).execute(&pool).await.unwrap();
+        }
+
+        let prices = model_defaults::load_prices(&pool, Some("qwen"))
+            .await
+            .unwrap();
+        assert!(
+            prices.charges("qwen"),
+            "an automatic rate must activate the cost limit"
+        );
+
+        let now: Timestamp = "2026-06-20T12:00:00Z".parse().unwrap();
+        let cloud = rec("alice", "or", UsageSource::V1Api, 2_000_000, now);
+        let local = rec("alice", "local", UsageSource::V1Api, 2_000_000, now);
+        let cloud = UsageRecord {
+            cached_tokens: Some(500_000),
+            ..cloud
+        };
+        insert_batch(&pool, &[cloud.clone(), local]).await.unwrap();
+        super::super::app_settings::set(&pool, "settings.usage.currency", "EUR")
+            .await
+            .unwrap();
+        insert_batch(&pool, std::slice::from_ref(&cloud))
+            .await
+            .unwrap();
+        super::super::app_settings::delete(&pool, "settings.usage.currency")
+            .await
+            .unwrap();
+        sqlx::query("UPDATE openrouter_model_policies SET cheapest_prompt_price = 6")
+            .execute(&pool)
+            .await
+            .unwrap();
+        model_defaults::set_pricing(&pool, "qwen", None, Some(0.0), Some(0.0))
+            .await
+            .unwrap();
+        insert_batch(&pool, std::slice::from_ref(&cloud))
+            .await
+            .unwrap();
+        model_defaults::set_pricing(&pool, "qwen", Some(0.0), Some(0.0), Some(0.0))
+            .await
+            .unwrap();
+        insert_batch(&pool, &[cloud]).await.unwrap();
+        let prices = model_defaults::load_prices(&pool, Some("qwen"))
+            .await
+            .unwrap();
+        assert!(
+            !prices.charges("qwen"),
+            "the zero override must also bypass the cost limit"
+        );
+        let costs: Vec<f64> = sqlx::query_scalar("SELECT cost FROM usage_events ORDER BY rowid")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(costs, [12.0, 0.0, 0.0, 3.0, 0.0]);
     }
 
     #[tokio::test]

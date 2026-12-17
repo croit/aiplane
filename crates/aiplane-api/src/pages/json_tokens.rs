@@ -25,16 +25,21 @@ pub(crate) async fn model_catalog(
     state: &RamaState,
     access: &PoolAccess,
 ) -> Result<Vec<CatalogModelView>, DbError> {
-    let prices = model_defaults::all_prices(&state.db).await?;
+    let prices = model_defaults::load_prices(&state.db, None).await?;
     Ok(state
         .upstreams
         .model_catalog_for(access)
         .into_iter()
         .map(|model| {
-            let price = prices.get(model.alias_of.as_deref().unwrap_or(&model.id));
+            let real_model = model.alias_of.as_deref().unwrap_or(&model.id);
+            let backends = state
+                .upstreams
+                .pricing_backends(real_model, model.kind, access);
+            let quote = prices.quote(real_model, backends.iter().map(String::as_str));
             CatalogModelView {
                 kind: model.kind.as_str(),
-                price: price.map(|price| ModelPriceView {
+                price_varies: quote == model_defaults::ModelPriceQuote::Varies,
+                price: quote.price().map(|price| ModelPriceView {
                     input: price.input_price,
                     output: price.output_price,
                     unit: price.pricing_unit.as_str(),
@@ -52,6 +57,9 @@ pub struct CatalogModelView {
     pub kind: &'static str,
     /// The model an alias resolves to; `null` for a real model.
     pub alias_of: Option<String>,
+    /// The serving backends or billing units do not agree on one price.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub price_varies: bool,
     pub price: Option<ModelPriceView>,
 }
 

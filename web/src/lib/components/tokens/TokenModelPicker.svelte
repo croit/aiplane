@@ -31,9 +31,7 @@
 	}
 
 	function price(model: TokenModel): string {
-		// The token catalog omits the price object for unpriced models, so an
-		// omitted price reads as "free" here — unlike the chat picker, where a
-		// `null` price marks a route that has no single price and shows none.
+		if (model.price_varies) return '';
 		return formatModelPrice(model.price ?? { input: null, output: null, unit: 'tokens' }, currency, t, n) ?? '';
 	}
 

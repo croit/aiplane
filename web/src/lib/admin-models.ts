@@ -19,15 +19,18 @@ export interface ModelCapabilities {
 	fallback_vision?: string | null;
 }
 
-export interface ModelDefaults {
-	defaults_toml: string;
-	description: string;
-	reasoning_style: string | null;
-	context_window: number | null;
+export interface ModelRates {
 	input_price: number | null;
 	output_price: number | null;
 	cache_read_price: number | null;
 	pricing_unit: PricingUnit;
+}
+
+export interface ModelDefaults extends ModelRates {
+	defaults_toml: string;
+	description: string;
+	reasoning_style: string | null;
+	context_window: number | null;
 	budget_low: number | null;
 	budget_medium: number | null;
 	budget_high: number | null;
@@ -73,6 +76,8 @@ export interface AdminModel {
 	 */
 	detected_context_window: number | null;
 	defaults: ModelDefaults | null;
+	openrouter_price: ModelRates | null;
+	effective_price: ModelRates | null;
 }
 
 /**
@@ -222,7 +227,10 @@ export function configuredFacets(model: AdminModel): string[] {
 }
 
 export function pricingUnitFor(model: AdminModel): PricingUnit {
-	if (model.defaults) return model.defaults.pricing_unit;
+	const defaults = model.defaults;
+	if (defaults && (defaults.input_price !== null || defaults.output_price !== null || defaults.cache_read_price !== null)) return defaults.pricing_unit;
+	if (model.openrouter_price) return model.openrouter_price.pricing_unit;
+	if (defaults) return defaults.pricing_unit;
 	if (model.kind === 'image') return 'images';
 	if (model.kind === 'speech') return 'characters';
 	if (model.kind === 'transcription') return 'seconds';

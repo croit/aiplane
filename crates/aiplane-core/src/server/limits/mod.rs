@@ -265,10 +265,8 @@ impl Enforcer {
     /// guard there. Unknown on a DB error, which reads as charging: the
     /// cost limits then apply as before.
     async fn charges(&self, model: &str) -> bool {
-        match model_defaults::get(&self.db, model).await {
-            Ok(defaults) => {
-                defaults.is_some_and(|d| model_defaults::charges(d.input_price, d.output_price))
-            }
+        match model_defaults::load_prices(&self.db, Some(model)).await {
+            Ok(prices) => prices.charges(model),
             Err(err) => {
                 tracing::warn!(error = %err, "limits: price read failed; treating the model as charged");
                 true

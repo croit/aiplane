@@ -155,6 +155,8 @@ export const ru: Catalog = {
  "admin-price-in-label": "Цена вх",
  "admin-price-in-placeholder": "без цены",
  "admin-price-label": "{cur}/{unit}",
+ "admin-price-openrouter-help": "Пустые поля используют показанные здесь текущие тарифы OpenRouter. Введите 0, чтобы задать нулевую цену.",
+ "admin-price-openrouter-placeholder": "OpenRouter · {price} / {unit}",
  "admin-price-out-label": "Цена вых",
  "admin-price-out-placeholder": "без цены",
  "admin-price-unit-characters": "символ",

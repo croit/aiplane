@@ -179,6 +179,11 @@ between refreshes. `max_price` does not cover cache read/write prices or
 conditional long-context overrides, so a provider whose cache price exceeds
 the ceiling is not excluded by it.
 
+The model editor and usage accounting can also use those observations as USD
+rates. Billing uses the latest observation of the cheapest eligible endpoint
+for the OpenRouter backend that served the request. This is separate from the
+purchase-price ceilings. See [OpenRouter usage rates](admin/models.md#openrouter-usage-rates).
+
 Speech pools get their voice menu from the account too: on every selection save
 and catalog refresh, the pool's `offer_voices` is replaced with the
 de-duplicated union of the selected TTS models' `supported_voices` (the field

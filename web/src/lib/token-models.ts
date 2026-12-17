@@ -4,6 +4,7 @@ export interface TokenModel {
 	id: string;
 	kind: string;
 	alias_of: string | null;
+	price_varies?: boolean;
 	price: { input: number | null; output: number | null; unit: string } | null;
 }
 
@@ -20,7 +21,7 @@ export interface TokenModelSummary {
 const KIND_ORDER = ['chat', 'transcription', 'speech', 'embedding', 'rerank', 'image', 'system_one'];
 
 function isFree(model: TokenModel): boolean {
-	return !model.price || (!model.price.input && !model.price.output);
+	return !model.price_varies && (!model.price || (!model.price.input && !model.price.output));
 }
 
 export function groupTokenModels(models: TokenModel[]): { kind: string; models: TokenModel[] }[] {

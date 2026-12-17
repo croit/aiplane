@@ -498,7 +498,7 @@ pub async fn usage(
     // the catalog all key on the real id — so a period that still holds rows
     // metered under the alias spelling names that model instead: it is the row
     // an operator can actually price.
-    let priced = aiplane_core::server::db::model_defaults::all_prices(&state.db)
+    let priced = aiplane_core::server::db::model_defaults::load_prices(&state.db, None)
         .await
         .unwrap_or_default();
     let billing = billing_models(&state);
@@ -511,7 +511,7 @@ pub async fn usage(
             .get(&group.key)
             .and_then(Option::as_deref)
             .unwrap_or(group.key.as_str());
-        if priced.contains_key(model) || unpriced.iter().any(|seen| seen == model) {
+        if priced.has_price(model) || unpriced.iter().any(|seen| seen == model) {
             continue;
         }
         unpriced.push(model.to_string());
@@ -696,11 +696,7 @@ pub async fn chat_models(State(state): State<Arc<RamaState>>, req: Request) -> R
             .filter(|route| !route.description.is_empty())
             .map(|route| (route.alias, route.description))
             .collect();
-    // Per-model prices keyed by the resolved model name, one map rather than a
-    // query per row — `model_defaults` is small. A model with no row here is
-    // simply unpriced (the UI shows "free"); a route is priced as nothing,
-    // because it reaches several models and has no single price of its own.
-    let prices = aiplane_core::server::db::model_defaults::all_prices(&state.db)
+    let prices = aiplane_core::server::db::model_defaults::load_prices(&state.db, None)
         .await
         .unwrap_or_default();
     let listed = models
@@ -793,14 +789,25 @@ pub async fn chat_models(State(state): State<Arc<RamaState>>, req: Request) -> R
             // A model (or an alias) is priced as the single model it resolves
             // to; a route reaches several, so it carries no price of its own
             // and the picker shows no price line for it.
-            let price = (!is_route).then(|| {
-                let named = prices.get(&targets[0]);
-                aiplane_api::pages::json_tokens::ModelPriceView {
-                    input: named.and_then(|p| p.input_price),
-                    output: named.and_then(|p| p.output_price),
-                    unit: named.map(|p| p.pricing_unit.as_str()).unwrap_or("tokens"),
-                }
-            });
+            let price = (!is_route)
+                .then(|| {
+                    let backends = state.upstreams.pricing_backends(
+                        &targets[0],
+                        aiplane_core::server::upstreams::PoolKind::Chat,
+                        &access,
+                    );
+                    let quote = prices.quote(&targets[0], backends.iter().map(String::as_str));
+                    if quote == aiplane_core::server::db::model_defaults::ModelPriceQuote::Varies {
+                        return None;
+                    }
+                    let named = quote.price();
+                    Some(aiplane_api::pages::json_tokens::ModelPriceView {
+                        input: named.and_then(|p| p.input_price),
+                        output: named.and_then(|p| p.output_price),
+                        unit: named.map(|p| p.pricing_unit.as_str()).unwrap_or("tokens"),
+                    })
+                })
+                .flatten();
             let level_id = scheme
                 .is_active()
                 .then(|| {

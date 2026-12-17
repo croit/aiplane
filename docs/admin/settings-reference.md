@@ -165,7 +165,7 @@ Category: **Access**.
 |---|---|---|---|
 | `usage.enabled` | Boolean | Per-request accounting behind /usage. | No |
 | `usage.retention_days` | Integer | How many days records are kept. | No |
-| `usage.currency` | Text | Currency that costs are reported in. | No |
+| `usage.currency` | Text | Currency that costs are reported in. Use USD to inherit OpenRouter rates. | No |
 
 ### limits
 

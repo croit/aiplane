@@ -145,6 +145,21 @@ async fn a_saved_policy_survives_the_rebuild_and_keeps_its_ceiling() {
             .map(|row| row.get("name"))
             .collect();
     assert!(columns.iter().any(|column| column == "price_unit"));
+    assert_eq!(
+        &columns[columns.len() - 2..],
+        include_str!("fixtures/openrouter_billing_price_columns.txt")
+            .lines()
+            .collect::<Vec<_>>(),
+    );
+    let observed_unit: Option<String> =
+        sqlx::query_scalar("SELECT observed_price_unit FROM openrouter_model_policies")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(
+        observed_unit.is_none(),
+        "billing waits for a new price observation"
+    );
     let not_null: i64 = sqlx::query_scalar(
         "SELECT \"notnull\" FROM pragma_table_info('openrouter_model_policies') WHERE name = 'max_prompt_price'",
     )

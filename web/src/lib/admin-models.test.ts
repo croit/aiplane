@@ -4,6 +4,8 @@ import { catalogSections, configuredFacets, contextWindowHint, matchesModelFilte
 import type { AdminModel } from './admin-models.ts';
 
 const model: AdminModel = {
+	openrouter_price: null,
+	effective_price: null,
 	name: 'Qwen/Qwen3',
 	description: '',
 	kind: 'chat',

@@ -24,9 +24,9 @@
 
 	const defaults = untrack(() => model.defaults);
 	let description = $state(untrack(() => model.description ?? ''));
-	let inputPrice = $state(defaults?.input_price?.toString() ?? '');
-	let outputPrice = $state(defaults?.output_price?.toString() ?? '');
-	let cachePrice = $state(defaults?.cache_read_price?.toString() ?? '');
+	let inputPrice = $state(defaults?.input_price ?? undefined);
+	let outputPrice = $state(defaults?.output_price ?? undefined);
+	let cachePrice = $state(defaults?.cache_read_price ?? undefined);
 	let contextWindow = $state(defaults?.context_window?.toString() ?? '');
 	let reasoningStyle = $state(defaults?.reasoning_style ?? '');
 	let budgets = $state(
@@ -61,9 +61,9 @@
 			await onsave({
 				model_name: model.name,
 				description,
-				input_price: inputPrice,
-				output_price: outputPrice,
-				cache_read_price: cachePrice,
+				input_price: inputPrice?.toString() ?? '',
+				output_price: outputPrice?.toString() ?? '',
+				cache_read_price: cachePrice?.toString() ?? '',
 				pricing_unit: pricingUnitFor(model),
 				price_only: priceOnly ? '1' : '',
 				context_window: contextWindow,
@@ -94,6 +94,13 @@
 	const contextHint = $derived(contextWindowHint(contextWindow, model.detected_context_window));
 
 	const priceLabel = $derived(t('admin-price-label', { cur: currency, unit: unitLabel(pricingUnitFor(model)) }));
+
+	function pricePlaceholder(price: number | null | undefined, fallback: string) {
+		const automatic = model.openrouter_price;
+		if (!automatic || price == null) return t(fallback);
+		const value = n(price, { maximumSignificantDigits: 12 });
+		return t('admin-price-openrouter-placeholder', { price: value, unit: unitLabel(automatic.pricing_unit) });
+	}
 </script>
 
 <div class="flex flex-col gap-3">
@@ -101,10 +108,10 @@
 	<form class="m-0 flex flex-col gap-3" onsubmit={(event) => { event.preventDefault(); save(!isChat); }}>
 		<label class="flex flex-col gap-1"><span class="text-xs opacity-70">{t('admin-model-description-label')}</span><input class="input" bind:value={description} maxlength="240" placeholder={t('admin-model-description-placeholder')} /><span class="text-xs opacity-60">{t('admin-model-description-help')}</span></label>
 		<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-			<label class="flex flex-col gap-1"><span class="text-xs opacity-70">{t('admin-price-in-label')} ({priceLabel})</span><input type="number" min="0" step="any" class="input" bind:value={inputPrice} placeholder={t('admin-price-in-placeholder')} /></label>
-			<label class="flex flex-col gap-1"><span class="text-xs opacity-70">{t('admin-price-out-label')} ({priceLabel})</span><input type="number" min="0" step="any" class="input" bind:value={outputPrice} placeholder={t('admin-price-out-placeholder')} /></label>
+			<label class="flex flex-col gap-1"><span class="text-xs opacity-70">{t('admin-price-in-label')} ({priceLabel})</span><input type="number" min="0" step="any" class="input" bind:value={inputPrice} placeholder={pricePlaceholder(model.openrouter_price?.input_price, 'admin-price-in-placeholder')} /></label>
+			<label class="flex flex-col gap-1"><span class="text-xs opacity-70">{t('admin-price-out-label')} ({priceLabel})</span><input type="number" min="0" step="any" class="input" bind:value={outputPrice} placeholder={pricePlaceholder(model.openrouter_price?.output_price, 'admin-price-out-placeholder')} /></label>
 			{#if isChat}
-				<label class="flex flex-col gap-1"><span class="text-xs opacity-70">{t('admin-price-cache-label')} ({priceLabel})</span><input type="number" min="0" step="any" class="input" bind:value={cachePrice} placeholder={t('admin-price-cache-placeholder')} /></label>
+				<label class="flex flex-col gap-1"><span class="text-xs opacity-70">{t('admin-price-cache-label')} ({priceLabel})</span><input type="number" min="0" step="any" class="input" bind:value={cachePrice} placeholder={pricePlaceholder(model.openrouter_price?.cache_read_price, 'admin-price-cache-placeholder')} /></label>
 				<label class="flex flex-col gap-1">
 					<span class="text-xs opacity-70">{t('admin-context-window-full-label')}</span>
 					<input type="number" min="1" class="input" class:input-warning={contextHint?.tone === 'warning'} bind:value={contextWindow} placeholder={t('admin-context-window-placeholder')} aria-describedby={contextHint ? 'context-window-hint' : undefined} />
@@ -115,6 +122,9 @@
 				<label class="flex flex-col gap-1"><span class="text-xs opacity-70">{t('admin-reasoning-style-label')}</span><select class="select" aria-label={t('admin-reasoning-style-aria')} bind:value={reasoningStyle}><option value="">{t('admin-reasoning-auto')}</option><option value="none">{t('admin-reasoning-none')}</option><option value="qwen">{t('admin-reasoning-qwen')}</option><option value="openai">{t('admin-reasoning-openai')}</option><option value="glm">{t('admin-reasoning-glm')}</option><option value="anthropic">{t('admin-reasoning-anthropic')}</option><option value="ollama">{t('admin-reasoning-ollama')}</option></select></label>
 			{/if}
 		</div>
+		{#if model.openrouter_price}
+			<p class="m-0 text-xs opacity-70">{t('admin-price-openrouter-help')}</p>
+		{/if}
 		{#if isChat && model.uses_token_budget}
 			<div class="flex flex-col gap-2 border-t border-base-300 pt-3"><span class="text-xs text-base-content/60">{t('admin-budget-hint', { min: MIN_THINKING_BUDGET })}</span><div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
 				{#each TUNED_EFFORTS as level (level)}

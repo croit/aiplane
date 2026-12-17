@@ -155,6 +155,8 @@ export const zh: Catalog = {
  "admin-price-in-label": "输入价格",
  "admin-price-in-placeholder": "未定价",
  "admin-price-label": "{cur}/{unit}",
+ "admin-price-openrouter-help": "留空的字段使用此处显示的 OpenRouter 当前费率。输入 0 可将价格设为零。",
+ "admin-price-openrouter-placeholder": "OpenRouter · {price} / {unit}",
  "admin-price-out-label": "输出价格",
  "admin-price-out-placeholder": "未定价",
  "admin-price-unit-characters": "字符",
