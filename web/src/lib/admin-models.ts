@@ -26,6 +26,12 @@ export interface ModelRates {
 	pricing_unit: PricingUnit;
 }
 
+export function formatCatalogPrice(value: number | null, n: (value: number, options?: Intl.NumberFormatOptions) => string): string {
+	if (value === null) return '—';
+	if (value > 0 && value < 0.001) return `< ${n(0.001)}`;
+	return n(value, { maximumFractionDigits: 3 });
+}
+
 export interface ModelDefaults extends ModelRates {
 	defaults_toml: string;
 	description: string;

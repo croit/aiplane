@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { catalogSections, configuredFacets, contextWindowHint, matchesModelFilter, naturalCompare, pricingUnitFor, selectedModelAdminTab } from './admin-models.ts';
+import { catalogSections, configuredFacets, contextWindowHint, formatCatalogPrice, matchesModelFilter, naturalCompare, pricingUnitFor, selectedModelAdminTab } from './admin-models.ts';
 import type { AdminModel } from './admin-models.ts';
 
 const model: AdminModel = {
@@ -37,6 +37,17 @@ const model: AdminModel = {
 		capabilities: { vision: true, tools: null }
 	}
 };
+
+test('catalog prices show rounded localized values and distinguish missing and tiny prices from zero', () => {
+	const n = (value: number, options?: Intl.NumberFormatOptions) => new Intl.NumberFormat('de', options).format(value);
+	assert.equal(formatCatalogPrice(0.0784, n), '0,078');
+	assert.equal(formatCatalogPrice(0.2358, n), '0,236');
+	assert.equal(formatCatalogPrice(0.0023520000000000004, n), '0,002');
+	assert.equal(formatCatalogPrice(0.22, n), '0,22');
+	assert.equal(formatCatalogPrice(0.00000333, n), '< 0,001');
+	assert.equal(formatCatalogPrice(0, n), '0');
+	assert.equal(formatCatalogPrice(null, n), '—');
+});
 
 test('model administration defaults to the upstreams board and accepts only known tabs', () => {
 	assert.equal(selectedModelAdminTab(''), 'upstreams');

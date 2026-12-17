@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { configuredFacets } from '#lib/admin-models.js';
+	import { configuredFacets, formatCatalogPrice } from '#lib/admin-models.js';
 	import type { AdminModel } from '#lib/admin-models.js';
-	import { t } from '#lib/i18n.svelte.js';
+	import { n, t } from '#lib/i18n.svelte.js';
 
 	let { model, currency }: {
 		model: AdminModel;
@@ -18,7 +18,7 @@
 	function priceSummary() {
 		const price = model.effective_price;
 		if (!price || (price.input_price === null && price.output_price === null && price.cache_read_price === null)) return '—';
-		return `${price.input_price ?? '—'} / ${price.output_price ?? '—'} / ${price.cache_read_price ?? '—'} ${unitLabel(price.pricing_unit)}`;
+		return `${formatCatalogPrice(price.input_price, n)} / ${formatCatalogPrice(price.output_price, n)} / ${formatCatalogPrice(price.cache_read_price, n)} ${unitLabel(price.pricing_unit)}`;
 	}
 
 	function contextSummary() {
@@ -35,6 +35,7 @@
 		return t('admin-reasoning-auto-resolved', { style });
 	}
 
+	const price = $derived(priceSummary());
 	const facets = $derived(configuredFacets(model));
 	const isChat = $derived(model.kind === 'chat');
 </script>
@@ -59,7 +60,7 @@
 					{/if}
 				</span>
 				<span><span class="badge badge-secondary badge-sm">{model.kind}</span></span>
-				<span class="text-xs font-mono tabular-nums {priceSummary() === '—' ? 'text-base-content/40' : ''}">{priceSummary()}</span>
+				<span class="text-xs font-mono tabular-nums {price === '—' ? 'text-base-content/40' : ''}">{price}</span>
 				<span class="text-xs font-mono tabular-nums {isChat && defaults?.context_window != null ? '' : 'text-base-content/40'}">{isChat ? contextSummary() : t('admin-value-na')}</span>
 				<span class="text-xs {isChat ? '' : 'text-base-content/40'}">{isChat ? reasoningSummary() : t('admin-value-na')}</span>
 				<span class="flex flex-wrap gap-1">
