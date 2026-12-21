@@ -15,7 +15,7 @@
 			<h2 class="card-title text-base">{category}</h2>
 			<ul class="flex flex-col divide-y divide-base-300">
 				{#each entries as tool (tool.key)}
-					<li class:opacity-50={tool.configuration !== null} class="flex items-center gap-4 py-3">
+					<li class={['flex items-center gap-4 py-3', { 'opacity-50': tool.configuration !== null }]}>
 						<div class="min-w-0 flex-1">
 							<div class="flex flex-wrap items-baseline gap-2">
 								<span class="text-sm font-medium text-base-content">{tool.title}</span>

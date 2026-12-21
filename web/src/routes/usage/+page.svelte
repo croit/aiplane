@@ -66,8 +66,8 @@
 			<h1 class="text-2xl font-bold">{t(data?.scope === 'all' ? 'usage-heading-all' : 'usage-heading-mine')}</h1>
 			{#if data?.can_view_all}
 				<div class="join">
-					<button class="btn join-item btn-sm" class:btn-active={filters.scope === 'self'} class:btn-primary={filters.scope === 'self'} onclick={() => change('scope', 'self')}>{t('usage-toggle-mine')}</button>
-					<button class="btn join-item btn-sm" class:btn-active={filters.scope === 'all'} class:btn-primary={filters.scope === 'all'} onclick={() => change('scope', 'all')}>{t('usage-toggle-all')}</button>
+					<button class={['btn join-item btn-sm', { 'btn-active': filters.scope === 'self', 'btn-primary': filters.scope === 'self' }]} onclick={() => change('scope', 'self')}>{t('usage-toggle-mine')}</button>
+					<button class={['btn join-item btn-sm', { 'btn-active': filters.scope === 'all', 'btn-primary': filters.scope === 'all' }]} onclick={() => change('scope', 'all')}>{t('usage-toggle-all')}</button>
 				</div>
 			{/if}
 		</div>

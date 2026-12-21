@@ -168,7 +168,7 @@
 					</label>
 					{#if voice[row.dir] && available}
 						<div class="flex items-center gap-2">
-							<span class="text-sm" class:text-error={missing.includes(row.kind)}>{t(`agents-setup-voice-${row.kind}-model`)}</span>
+							<span class={['text-sm', { 'text-error': missing.includes(row.kind) }]}>{t(`agents-setup-voice-${row.kind}-model`)}</span>
 							<ModelPicker
 								kind={row.kind}
 								value={voice[row.field]}

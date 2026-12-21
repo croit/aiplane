@@ -114,7 +114,7 @@
 				<label class="flex flex-col gap-1"><span class="text-xs opacity-70">{t('admin-price-cache-label')} ({priceLabel})</span><input type="number" min="0" step="any" class="input" bind:value={cachePrice} placeholder={pricePlaceholder(model.openrouter_price?.cache_read_price, 'admin-price-cache-placeholder')} /></label>
 				<label class="flex flex-col gap-1">
 					<span class="text-xs opacity-70">{t('admin-context-window-full-label')}</span>
-					<input type="number" min="1" class="input" class:input-warning={contextHint?.tone === 'warning'} bind:value={contextWindow} placeholder={t('admin-context-window-placeholder')} aria-describedby={contextHint ? 'context-window-hint' : undefined} />
+					<input type="number" min="1" class={['input', { 'input-warning': contextHint?.tone === 'warning' }]} bind:value={contextWindow} placeholder={t('admin-context-window-placeholder')} aria-describedby={contextHint ? 'context-window-hint' : undefined} />
 					{#if contextHint}
 						<span id="context-window-hint" class="text-xs {contextHint.tone === 'warning' ? 'text-warning' : 'opacity-60'}">{contextHint.tone === 'warning' ? '⚠ ' : ''}{t(contextHint.key, contextHint.window === undefined ? undefined : { window: n(contextHint.window) })}</span>
 					{/if}

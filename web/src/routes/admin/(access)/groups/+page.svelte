@@ -104,10 +104,10 @@
 			<p class="max-w-3xl text-sm text-base-content/70">{t('groups-intro')}</p>
 		</div>
 		<nav class="tabs tabs-border w-full overflow-x-auto" aria-label={t('groups-heading')}>
-			<a class:tab-active={selected === 'groups'} class="tab whitespace-nowrap" href="/admin/groups?tab=groups">{t('groups-tab-groups')}</a>
-			<a class:tab-active={selected === 'identity'} class="tab whitespace-nowrap" href="/admin/groups?tab=identity">{t('groups-tab-identity')}</a>
-			<a class:tab-active={selected === 'tools'} class="tab whitespace-nowrap" href="/admin/groups?tab=tools">{t('groups-tab-tools')}</a>
-			<a class:tab-active={selected === 'skills'} class="tab whitespace-nowrap" href="/admin/groups?tab=skills">{t('groups-tab-skills')}</a>
+			<a class={['tab whitespace-nowrap', { 'tab-active': selected === 'groups' }]} href="/admin/groups?tab=groups">{t('groups-tab-groups')}</a>
+			<a class={['tab whitespace-nowrap', { 'tab-active': selected === 'identity' }]} href="/admin/groups?tab=identity">{t('groups-tab-identity')}</a>
+			<a class={['tab whitespace-nowrap', { 'tab-active': selected === 'tools' }]} href="/admin/groups?tab=tools">{t('groups-tab-tools')}</a>
+			<a class={['tab whitespace-nowrap', { 'tab-active': selected === 'skills' }]} href="/admin/groups?tab=skills">{t('groups-tab-skills')}</a>
 		</nav>
 	</header>
 

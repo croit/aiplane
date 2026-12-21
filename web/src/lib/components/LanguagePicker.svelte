@@ -12,7 +12,7 @@
 	{#if open}
 		<button class="fixed inset-0 z-40 cursor-default bg-transparent" aria-label={t('nav-close-menu')} onclick={() => (open = false)}></button>
 		<ul class="menu absolute right-0 z-50 w-36 rounded-box border border-base-300 bg-base-200 p-1 shadow {placement === 'up' ? 'bottom-9' : 'top-9'}">
-			{#each LOCALES as code (code)}<li><button class:font-semibold={locale.current === code} class="text-sm" onclick={() => { void setLocale(code); open = false; }}>{LOCALE_NAMES[code]}</button></li>{/each}
+			{#each LOCALES as code (code)}<li><button class={['text-sm', { 'font-semibold': locale.current === code }]} onclick={() => { void setLocale(code); open = false; }}>{LOCALE_NAMES[code]}</button></li>{/each}
 		</ul>
 	{/if}
 </div>

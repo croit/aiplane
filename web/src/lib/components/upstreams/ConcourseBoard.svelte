@@ -269,8 +269,7 @@
 
 		{#each visibleBands as band (band.key)}
 			<section
-				class="pool-band"
-				class:unassigned={!band.pool}
+				class={['pool-band', { unassigned: !band.pool }]}
 				aria-labelledby={`band-${band.key}`}
 				data-testid={`upstream-pool-${band.pool?.name ?? 'unassigned'}`}
 			>
@@ -294,7 +293,7 @@
 						<div class="pool-meta">
 							<span class="pool-stat"><span class="lamp lamp-{band.tone}"></span>{band.up}/{band.rows.length} {t('backends-status-up')}</span>
 							{#if band.models.total}
-								<span class="pool-stat" class:text-warning={band.models.serving < band.models.total}>{band.models.serving}/{band.models.total} {t('board-models-unit')}</span>
+								<span class={['pool-stat', { 'text-warning': band.models.serving < band.models.total }]}>{band.models.serving}/{band.models.total} {t('board-models-unit')}</span>
 							{/if}
 							{#if !band.openRouter}
 								<button class="btn btn-ghost btn-xs" type="button" onclick={() => { if (band.pool) onAddBackend(band.pool); }}>+ {t('upstreams-add-backend')}</button>
@@ -322,7 +321,7 @@
 					{@const more = models.length - shown.length}
 					{@const activity = activityCounts(usage[row.backend.name] ?? [])}
 					{@const open = expanded === row.key}
-					<div class="board-row" class:open data-testid={`upstream-backend-${row.backend.name}`}>
+					<div class={['board-row', { open }]} data-testid={`upstream-backend-${row.backend.name}`}>
 						<div class="cell cell-name">
 							<button class="row-name" type="button" aria-expanded={open} onclick={() => (expanded = open ? null : row.key)}>
 								<span class="chevron" aria-hidden="true">{open ? '▾' : '▸'}</span>
@@ -410,7 +409,7 @@
 									<div class="chips">
 										{#each row.backend.aliases as alias (alias.alias)}
 											{@const chip = aliasChip(row.backend, row.live, alias)}
-											<span class="chip" class:chip-broken={chip.broken} title={chip.title}>{chip.label}</span>
+											<span class={['chip', { 'chip-broken': chip.broken }]} title={chip.title}>{chip.label}</span>
 										{/each}
 									</div>
 								{/if}

@@ -14,7 +14,7 @@
 		{#each SETTINGS_CATEGORIES as category (category)}
 			{@const summary = categorySummary(sections.filter((section) => section.category === category))}
 			<li>
-				<a class:menu-active={selected === category} class="flex items-center justify-between gap-2" href={`/admin/settings?tab=${category}`}>
+				<a class={['flex items-center justify-between gap-2', { 'menu-active': selected === category }]} href={`/admin/settings?tab=${category}`}>
 					<span>{t(`settings-tab-${category}`)}</span>
 					{#if summary.switchable > 0}<span class="badge badge-ghost badge-xs">{summary.on}/{summary.switchable}</span>{/if}
 				</a>

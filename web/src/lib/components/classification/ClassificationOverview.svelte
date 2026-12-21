@@ -44,7 +44,7 @@
 <div class="space-y-4">
 	<nav class="tabs tabs-border w-full overflow-x-auto" aria-label={t('cls-heading')}>
 		{#each sections as section (section)}
-			<a class:tab-active={selected === section} class="tab whitespace-nowrap" href="/admin/classification?tab={section}">{t(`cls-step-${section}`)}</a>
+			<a class={['tab whitespace-nowrap', { 'tab-active': selected === section }]} href="/admin/classification?tab={section}">{t(`cls-step-${section}`)}</a>
 		{/each}
 	</nav>
 	<div class="min-h-64">

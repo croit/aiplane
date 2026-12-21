@@ -81,8 +81,7 @@
 		<h4 class="font-semibold">{t('agents-finish')}</h4>
 		<p class="text-sm text-base-content/70">{t('agents-finish-hint')}</p>
 		<textarea
-			class="textarea min-h-40 w-full font-mono text-xs"
-			class:textarea-error={finishError}
+			class={['textarea min-h-40 w-full font-mono text-xs', { 'textarea-error': finishError }]}
 			value={finishText}
 			onchange={(e) => applyFinish(e.currentTarget.value)}
 			aria-label={t('agents-finish')}

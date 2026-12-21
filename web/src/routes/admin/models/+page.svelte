@@ -87,13 +87,13 @@
 			<p class="max-w-2xl text-sm text-base-content/70">{t('admin-models-routing-intro')}</p>
 		</div>
 		<nav class="tabs tabs-border w-full overflow-x-auto" aria-label={t('admin-models-routing-heading')} bind:this={tabNav}>
-			<a class:tab-active={selected === 'upstreams'} class="tab whitespace-nowrap" href="/admin/models?tab=upstreams">{t('admin-models-tab-upstreams')}</a>
-			<a class:tab-active={selected === 'openrouter'} class="tab whitespace-nowrap" href="/admin/models?tab=openrouter">{t('admin-models-tab-openrouter')}</a>
-			<a class:tab-active={selected === 'catalog'} class="tab whitespace-nowrap" href="/admin/models?tab=catalog">{t('admin-models-tab-catalog')}</a>
-			<a class:tab-active={selected === 'aliases'} class="tab whitespace-nowrap" href="/admin/models?tab=aliases">{t('admin-models-tab-aliases')}</a>
-			<a class:tab-active={selected === 'defaults'} class="tab whitespace-nowrap" href="/admin/models?tab=defaults">{t('admin-models-tab-defaults')}</a>
-			<a class:tab-active={selected === 'fallbacks'} class="tab whitespace-nowrap" href="/admin/models?tab=fallbacks">{t('admin-models-tab-fallbacks')}</a>
-			<a class:tab-active={selected === 'routing'} class="tab whitespace-nowrap" href="/admin/models?tab=routing">{t('admin-models-tab-routing')}</a>
+			<a class={['tab whitespace-nowrap', { 'tab-active': selected === 'upstreams' }]} href="/admin/models?tab=upstreams">{t('admin-models-tab-upstreams')}</a>
+			<a class={['tab whitespace-nowrap', { 'tab-active': selected === 'openrouter' }]} href="/admin/models?tab=openrouter">{t('admin-models-tab-openrouter')}</a>
+			<a class={['tab whitespace-nowrap', { 'tab-active': selected === 'catalog' }]} href="/admin/models?tab=catalog">{t('admin-models-tab-catalog')}</a>
+			<a class={['tab whitespace-nowrap', { 'tab-active': selected === 'aliases' }]} href="/admin/models?tab=aliases">{t('admin-models-tab-aliases')}</a>
+			<a class={['tab whitespace-nowrap', { 'tab-active': selected === 'defaults' }]} href="/admin/models?tab=defaults">{t('admin-models-tab-defaults')}</a>
+			<a class={['tab whitespace-nowrap', { 'tab-active': selected === 'fallbacks' }]} href="/admin/models?tab=fallbacks">{t('admin-models-tab-fallbacks')}</a>
+			<a class={['tab whitespace-nowrap', { 'tab-active': selected === 'routing' }]} href="/admin/models?tab=routing">{t('admin-models-tab-routing')}</a>
 		</nav>
 	</header>
 

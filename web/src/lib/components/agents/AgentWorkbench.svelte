@@ -73,7 +73,7 @@
 
 <div role="tablist" class="tabs tabs-border w-full overflow-x-auto border-b border-base-300">
 	{#each tabs as name (name)}
-		<button role="tab" type="button" class="tab whitespace-nowrap" class:tab-active={tab === name} aria-selected={tab === name} onclick={() => navigate({ tab: name, sub: null, view: null })}>
+		<button role="tab" type="button" class={['tab whitespace-nowrap', { 'tab-active': tab === name }]} aria-selected={tab === name} onclick={() => navigate({ tab: name, sub: null, view: null })}>
 			{t(`agents-tab-${name}`)}
 		</button>
 	{/each}
@@ -92,7 +92,7 @@
 {#if subs.length}
 	<div role="tablist" class="tabs tabs-box tabs-sm w-fit max-w-full overflow-x-auto">
 		{#each subs as name (name)}
-			<button role="tab" type="button" class="tab whitespace-nowrap" class:tab-active={sub === name} aria-selected={sub === name} onclick={() => navigate({ sub: name })}>
+			<button role="tab" type="button" class={['tab whitespace-nowrap', { 'tab-active': sub === name }]} aria-selected={sub === name} onclick={() => navigate({ sub: name })}>
 				{t(`agents-tab-${name}`)}
 			</button>
 		{/each}
