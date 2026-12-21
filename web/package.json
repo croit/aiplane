@@ -10,7 +10,7 @@
 		"build:embed": "vite build -c vite.embed.config.ts",
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",
-		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && tsc -p embed/tsconfig.json"
+		"check": "svelte-kit sync && svelte-check --fail-on-warnings --tsconfig ./tsconfig.json && tsc -p embed/tsconfig.json"
 	},
 	"devDependencies": {
 		"@sveltejs/adapter-static": "^4.0.1",

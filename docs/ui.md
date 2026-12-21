@@ -1403,7 +1403,7 @@ Open `http://localhost:8080`. Vite proxies the complete dynamic surface to :8081
 | `mise run dev` | Complete HMR stack on :8080; Vite proxies to the private gateway. |
 | `mise run dev-served` | Compiled SPA served directly by AIplane, without HMR. |
 | `mise run build-web` | `vite build` → `target/frontend/build/` (what the Dockerfile COPYs). |
-| `mise run check-web` | `svelte-check` — TypeScript, a11y and Svelte diagnostics. |
+| `mise run check-web` | `svelte-check` — TypeScript, a11y and Svelte diagnostics; warnings fail the check. |
 | `mise run test-web` | `node --test` over `web/src/lib/**/*.test.ts` (the pure, framework-free halves). |
 
 `lint`, `verify` and `ci` all depend on the relevant ones, so a fresh checkout needs no manual step.
