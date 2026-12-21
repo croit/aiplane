@@ -396,7 +396,10 @@ async fn the_card_is_served_only_for_a_published_agent_that_opted_in() {
         format!("/a2a/agents/{other}/agent-card.json"),
         "/a2a/agents/nope/agent-card.json".to_string(),
     ] {
-        let req = Request::builder().uri(&uri).body(Body::empty()).unwrap();
+        let req = Request::builder()
+            .uri(uri.as_str())
+            .body(Body::empty())
+            .unwrap();
         assert_eq!(a.reply(req).await.status, StatusCode::NOT_FOUND, "{uri}");
     }
 }

@@ -12,13 +12,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use rama::Layer as _;
+use rama::graceful::WeakScope;
 use rama::http::grpc::{Code, Request, Response, Status};
 use rama::http::server::HttpServer;
 use rama::http::{Body, Request as HttpRequest, Response as HttpResponse};
-use rama::rt::Executor;
 use rama::service::service_fn;
 use rama::tcp::server::TcpListener;
-use rama::tls::rustls::server::{TlsAcceptorDataBuilder, TlsAcceptorLayer};
+use rama::tls::rustls::server::{
+    DynamicConfigProvider, RustlsServerConfigExt as _, TlsAcceptorLayer,
+};
+use rama::tls::server::TlsServerConfig;
 use rcgen::{
     BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
     PKCS_ECDSA_P256_SHA256, PKCS_ECDSA_P384_SHA384, PKCS_ED25519, SanType, SignatureAlgorithm,
@@ -275,7 +278,7 @@ macro_rules! tls_server {
         // field access would capture the whole authority by value.
         let (server, trusted, service) = ($server, $trusted, $service);
         async move {
-            let exec = Executor::default();
+            let scope = WeakScope::detached();
             let shown = Arc::new(Shown::default());
             let mut roots = rustls::RootCertStore::empty();
             let certificates: Vec<CertificateDer<'static>> =
@@ -295,7 +298,7 @@ macro_rules! tls_server {
             // The hybrid group alone: a client gets through only by negotiating it.
             let mut hybrid_only = (*ate::provider()).clone();
             hybrid_only.kx_groups = vec![rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768];
-            let tls = rustls::ServerConfig::builder_with_provider(Arc::new(hybrid_only))
+            let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(hybrid_only))
                 .with_safe_default_protocol_versions()
                 .unwrap()
                 .with_client_cert_verifier(Arc::new(verifier))
@@ -304,12 +307,12 @@ macro_rules! tls_server {
                     PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(server.key.clone())),
                 )
                 .unwrap();
-            let acceptor = TlsAcceptorDataBuilder::from(tls)
-                .with_alpn_protocols_http_auto()
-                .build();
-            let http = HttpServer::auto(exec.clone()).service(service);
+            tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+            let acceptor =
+                TlsServerConfig::new().with_dynamic_config(Arc::new(FixedConfig(Arc::new(tls))));
+            let http = HttpServer::auto(scope.clone()).service(service);
             let service = TlsAcceptorLayer::new(acceptor).into_layer(http);
-            let listener = TcpListener::bind_address("127.0.0.1:0", exec)
+            let listener = TcpListener::bind_address("127.0.0.1:0", scope)
                 .await
                 .unwrap();
             let url = format!(
@@ -320,6 +323,21 @@ macro_rules! tls_server {
             (url, shown)
         }
     }};
+}
+
+/// Serves one finished rustls configuration. rama builds a static
+/// configuration with the process-wide default provider before its modify
+/// hook runs, and the runner installs none on purpose.
+struct FixedConfig(Arc<rustls::ServerConfig>);
+
+impl DynamicConfigProvider for FixedConfig {
+    async fn get_config(
+        &self,
+        _client_hello: rustls::server::ClientHello<'_>,
+        _server_name: Option<&rama::net::tls::ServerName>,
+    ) -> Result<Arc<rustls::ServerConfig>, rama::error::BoxError> {
+        Ok(self.0.clone())
+    }
 }
 
 /// ate's control API as the runner uses it.

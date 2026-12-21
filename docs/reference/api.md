@@ -928,6 +928,6 @@ Debug fixture routes exist only in development builds.
 | `DELETE /v1/responses/{*id}` |
 | `GET /v1/sandbox/files/{run}/{filename}` |
 | `POST /v1/systemone` |
-| `GET /{*name}` |
+| `GET /{*name}/?` |
 
 Admin token priority accepts `{"priority":"high"}`, `"medium"`, `"low"` or `null` (inherit). It requires an administrator session and returns the saved priority. Group and backend save schemas include their priority settings. See [Request priority](../request-priority.md).

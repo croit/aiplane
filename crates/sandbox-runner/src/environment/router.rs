@@ -4,13 +4,15 @@
 //! Sends a request to an environment's agent program through the ate router.
 
 use anyhow::anyhow;
+use rama::graceful::WeakScope;
 use rama::http::client::EasyHttpWebClient;
-use rama::http::client::HttpClientService;
-use rama::http::{Body, Method, Request, Uri, header};
+use rama::http::client::{HttpClientService, MaybeForwardedConnection, NoProxyConnection};
+use rama::http::layer::alt_svc::AltSvc;
+use rama::http::{Body, Method, Request, header};
 use rama::net::client::EstablishedClientConnection;
-use rama::net::tls::client::TlsClientConfig;
-use rama::rt::Executor;
+use rama::net::uri::Uri;
 use rama::service::Service;
+use rama::tls::client::TlsClientConfig;
 use shared::sandbox::MAX_RUN_REQUEST_BYTES;
 
 use super::{EnvironmentError, ForwardedRequest, ForwardedResponse};
@@ -25,19 +27,23 @@ const MAX_FORWARDED_BYTES: usize = MAX_RUN_REQUEST_BYTES;
 /// HTTP/1.1 or HTTP/2 as negotiated. Each request opens its own connection.
 pub(crate) type Http = EasyHttpWebClient<
     Body,
-    EstablishedClientConnection<HttpClientService<Body>, Request<Body>>,
+    EstablishedClientConnection<
+        AltSvc<MaybeForwardedConnection<HttpClientService<Body>, NoProxyConnection>>,
+        Request<Body>,
+    >,
     (),
 >;
 
 /// Builds the runner's HTTP client. `tls` is how it verifies servers, and it
 /// negotiates the HTTP version with them.
 pub(crate) fn http_client(tls: TlsClientConfig) -> Http {
-    EasyHttpWebClient::connector_builder()
-        .with_default_transport_connector()
-        .with_tls_proxy_support_using_rustls()
-        .with_proxy_support()
+    EasyHttpWebClient::connector_builder(WeakScope::detached())
+        .with_default_tcp_connector()
+        .with_default_dns_connector()
+        .without_proxy_support()
         .with_tls_support_using_rustls(tls)
-        .with_default_http_connector(Executor::default())
+        .with_default_http_connector()
+        .without_connection_pool()
         .build_client()
 }
 
@@ -136,7 +142,7 @@ mod tests {
 
     use super::*;
     use rama::http::{HeaderValue, StatusCode};
-    use rama::net::tls::client::TlsClientConfig;
+    use rama::tls::client::TlsClientConfig;
     use wiremock::matchers::{body_bytes, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 

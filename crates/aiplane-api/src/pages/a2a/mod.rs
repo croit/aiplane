@@ -185,6 +185,7 @@ fn requested_version(req: &Request) -> String {
     }
     req.uri()
         .query()
+        .map(|q| q.as_encoded_str())
         .and_then(|q| {
             q.split('&').find_map(|pair| {
                 let (k, v) = pair.split_once('=')?;

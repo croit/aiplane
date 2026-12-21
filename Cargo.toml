@@ -147,15 +147,16 @@ url = "2"
 # accepts a token signed with nothing.
 jsonwebtoken = { version = "12", default-features = false, features = ["use_pem", "aws_lc_rs"] }
 
-# HTTP framework + proxying. `http-full` covers server, client, codec, and
-# the SSE response primitives. TLS at the gateway's own edge is fronted by the
+# HTTP framework + proxying. `http-backend`, `tcp` and `dns` cover server,
+# client, codec and the SSE response primitives; `http-full` would add QUIC,
+# MASQUE, WebSockets and compression that nothing here uses. TLS at the gateway's own edge is fronted by the
 # reverse proxy in deployments, and its outbound HTTPS uses reqwest's rustls
 # (see above). `grpc` and `rustls` are the sandbox runner's: its ate client
 # speaks gRPC over TLS against a private CA bundle (docs/sandbox.md, "Agent
 # environments"). rama's `ring` and `aws-lc` features stay off: the runner
 # builds its rustls configuration itself, with the provider below. The gateway
 # itself still opens no rama TLS connection.
-rama = { git = "https://github.com/plabayo/rama", rev = "5ba0ada6b89defec9eb8cbdc645b4080c950651e", default-features = false, features = ["http-full", "tower", "grpc", "rustls"] }
+rama = { version = "0.5", default-features = false, features = ["http-backend", "tcp", "dns", "tls", "rustls", "tower", "grpc"] }
 
 # The sandbox runner's TLS provider, through its direct `rustls` dependency:
 # aws-lc-rs, the rustls provider that offers the post-quantum hybrid key

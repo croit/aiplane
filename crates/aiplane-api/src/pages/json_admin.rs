@@ -3865,8 +3865,8 @@ pub async fn model_alias_delete(State(state): State<Arc<RamaState>>, req: Reques
 /// `author%2Fslug` when the client builds the query with `URLSearchParams`,
 /// and the routing helpers match on the real id.
 fn query_param(req: &Request, name: &str) -> Option<String> {
-    let query = req.uri().query()?;
-    let pairs: Vec<(String, String)> = serde_urlencoded::from_str(query).ok()?;
+    let query = req.uri().query()?.as_encoded_str();
+    let pairs: Vec<(String, String)> = serde_urlencoded::from_str(&query).ok()?;
     pairs
         .into_iter()
         .find(|(key, _)| key == name)

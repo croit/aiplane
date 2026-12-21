@@ -88,7 +88,7 @@ where
     type Error = Infallible;
 
     async fn serve(&self, req: Request) -> Result<Self::Output, Self::Error> {
-        if !req.uri().path().starts_with(EMBED_PREFIX) {
+        if !req.uri().path_or_root().starts_with(EMBED_PREFIX) {
             return self.inner.serve(req).await;
         }
         let Some(origin) = req.headers().get(header::ORIGIN).cloned() else {

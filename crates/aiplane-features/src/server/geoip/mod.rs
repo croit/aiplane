@@ -321,7 +321,7 @@ pub fn client_addr(req: &rama::http::Request, trusted: &TrustedProxies) -> Optio
     let peer = req
         .extensions()
         .get_ref::<rama::net::stream::SocketInfo>()
-        .map(|s| s.peer_addr().ip_addr);
+        .map(|s| s.peer_addr().ip_addr());
     trusted.client_ip(peer, req.headers())
 }
 

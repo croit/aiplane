@@ -33,7 +33,7 @@
 //!
 //! rama lowercases the *matched* path for route lookup, but the `Request`
 //! handed to the handler keeps its **original** case (see `router.rs` and the
-//! `retrieve_model` precedent). `req.uri().path()` therefore preserves the
+//! `retrieve_model` precedent). `req.uri().path_or_root()` therefore preserves the
 //! case of the content-hashed filename, which is why hashed assets resolve.
 //!
 //! # Mount point
@@ -143,7 +143,7 @@ fn is_client_route(path: &str) -> bool {
 /// filesystem (reads via `tokio::fs`) and the request — no global state — so
 /// it is directly unit-testable against a temp dir.
 async fn serve(root: &Path, req: &Request) -> Response {
-    let path = req.uri().path();
+    let path = req.uri().path_or_root();
 
     // `path` is the original-case URI path (rama lowercases only the matched
     // prefix for routing), so a content-hashed filename keeps its case here.
@@ -177,7 +177,7 @@ async fn serve(root: &Path, req: &Request) -> Response {
                 let mut location = format!("{path}/");
                 if let Some(query) = req.uri().query() {
                     location.push('?');
-                    location.push_str(query);
+                    location.push_str(&query.as_encoded_str());
                 }
                 return Response::builder()
                     .status(StatusCode::PERMANENT_REDIRECT)
@@ -217,7 +217,7 @@ async fn serve(root: &Path, req: &Request) -> Response {
             // request. Only once we know the app IS deployed does it make
             // sense to talk about whether this particular path exists.
             let mut resp = serve_entry(root).await;
-            if resp.status() != StatusCode::OK || is_client_route(path) {
+            if resp.status() != StatusCode::OK || is_client_route(&path) {
                 return resp;
             }
             // Deployed, but the client router does not own this path either,

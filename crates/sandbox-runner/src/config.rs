@@ -213,10 +213,10 @@ pub struct Config {
 /// The `ATE_*` variables of a runner that hosts agent environments, parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AteConfig {
-    pub api_url: rama::http::Uri,
+    pub api_url: rama::net::uri::Uri,
     pub ca_file: std::path::PathBuf,
     pub client_credential_file: std::path::PathBuf,
-    pub router_url: rama::http::Uri,
+    pub router_url: rama::net::uri::Uri,
     pub atespace: String,
     /// The environment image: `name@sha256:<digest>`.
     pub image: String,
@@ -419,17 +419,19 @@ fn ate_url(
     variable: &'static str,
     value: &str,
     secure_only: bool,
-) -> Result<rama::http::Uri, AteConfigError> {
+) -> Result<rama::net::uri::Uri, AteConfigError> {
     let expected = if secure_only {
         "an https:// URL"
     } else {
         "an http:// or https:// URL"
     };
     let malformed = || ate_invalid(variable, &format!("must be {expected} with a host"));
-    let uri = value.parse::<rama::http::Uri>().map_err(|_| malformed())?;
+    let uri = value
+        .parse::<rama::net::uri::Uri>()
+        .map_err(|_| malformed())?;
     let scheme = uri.scheme_str();
     let scheme_ok = scheme == Some("https") || (!secure_only && scheme == Some("http"));
-    if !scheme_ok || uri.host().is_none() {
+    if !scheme_ok || uri.host_str().is_none_or(|host| host.is_empty()) {
         return Err(malformed());
     }
     if uri.query().is_some() {
@@ -676,11 +678,7 @@ mod tests {
     fn all_ate_variables_make_environments_available() {
         let ate = ate().ate().unwrap().expect("environments are configured");
         assert_eq!(ate.api_url.to_string(), valid("ATE_API_URL"));
-        // A `Uri` prints an empty path as `/`.
-        assert_eq!(
-            ate.router_url.to_string(),
-            "https://ate-router.example.invalid/"
-        );
+        assert_eq!(ate.router_url.to_string(), valid("ATE_ROUTER_URL"));
         assert_eq!(ate.ca_file, PathBuf::from(valid("ATE_CA_FILE")));
         assert_eq!(
             ate.client_credential_file,

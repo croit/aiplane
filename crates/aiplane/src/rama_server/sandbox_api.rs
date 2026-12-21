@@ -42,7 +42,8 @@ pub async fn download(State(state): State<Arc<RamaState>>, req: Request) -> Resp
     // router lowercases matched path segments, which would mangle a
     // case-sensitive filename like `Report.pdf` (same reason
     // proxy::retrieve_model parses the URI by hand).
-    let tail = parts.uri.path().strip_prefix(PREFIX).unwrap_or_default();
+    let path = parts.uri.path_or_root();
+    let tail = path.strip_prefix(PREFIX).unwrap_or_default();
     let Some((run, filename)) = tail.split_once('/') else {
         return err(StatusCode::BAD_REQUEST, "expected <run>/<filename>");
     };

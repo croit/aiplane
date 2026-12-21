@@ -23,7 +23,7 @@ The whole stack:
 
 What it does, and why:
 
-- **Mounted at the root, registered last.** `GET /` and `GET /{*name}` are the final two routes in `router.rs`. rama matches in registration order, so a catch-all registered any earlier would swallow the API, proxy and auth routes. Anything added after them would be unreachable.
+- **Mounted at the root, registered last.** `GET /` and `GET /{*name}/?` are the final two routes in `router.rs`. rama matches in registration order, so a catch-all registered any earlier would swallow the API, proxy and auth routes. Anything added after them would be unreachable.
 - **History fallback.** A client route like `/settings/tokens` has no file on disk. The server falls back to `index.html` for the SPA's top-level route allowlist (`SPA_ROUTES` in `crates/aiplane/src/rama_server/spa.rs`); unknown paths return 404. Add a new top-level client route to that list or a hard load will fail while client navigation works.
 - **Cache policy by kind.** SvelteKit emits content-hashed asset filenames, whose bytes never change at a given URL — those get `public, max-age=31536000, immutable`. `index.html` and `sw.js` get `no-cache`, or an update would never reach a browser; the manifest gets a short revalidating max-age.
 - **Traversal guard.** The relative path is normalised *on its own* before being joined to the root, so a leading `..` with nothing to consume is refused. Normalising after the join would let the root's own components absorb the `..` — safe, but it would silently turn the guard into a no-op.

@@ -167,7 +167,7 @@ where
         // One `ArcSwap` load on the configured path — cheaper than the routing
         // that follows it, and it is the only cost this layer adds once the
         // gateway is in service.
-        if self.state.setup_completed() || serves_before_setup(req.uri().path()) {
+        if self.state.setup_completed() || serves_before_setup(&req.uri().path_or_root()) {
             return self.inner.serve(req).await;
         }
         // 303 rather than 307: a POST that arrives before setup (a stale tab,

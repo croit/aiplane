@@ -403,20 +403,18 @@ fn same_origin(state: &RamaState, req: &Request) -> bool {
 }
 
 fn origin_matches(origin: &str, public_url: &str) -> bool {
-    let Ok(origin) = origin.parse::<rama::http::Uri>() else {
+    let Ok(origin) = origin.parse::<rama::net::uri::Uri>() else {
         return false;
     };
-    let Ok(public) = public_url.parse::<rama::http::Uri>() else {
+    let Ok(public) = public_url.parse::<rama::net::uri::Uri>() else {
         return false;
     };
     origin.scheme_str() == public.scheme_str()
         && origin
             .authority()
             .zip(public.authority())
-            .is_some_and(|(left, right)| left.as_str().eq_ignore_ascii_case(right.as_str()))
-        && origin
-            .path_and_query()
-            .is_none_or(|path| path.as_str() == "/")
+            .is_some_and(|(left, right)| left.to_string().eq_ignore_ascii_case(&right.to_string()))
+        && origin.request_target() == "/"
 }
 
 fn client_error(

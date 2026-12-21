@@ -13,7 +13,7 @@ use crate::environment::router::{Router, http_client};
 use crate::environment::{Environments, NOT_CONFIGURED, WITHOUT_WORK_ROOT};
 use rama::Service;
 use rama::http::{Body, Method};
-use rama::net::tls::client::TlsClientConfig;
+use rama::tls::client::TlsClientConfig;
 use shared::sandbox::{
     AgentWorkspaceScope, EnvironmentOperation, EnvironmentRequest, OwnedAgentWorkspace,
     RunnerHealth, WorkspaceOperation, WorkspacePurpose, WorkspaceRequest,

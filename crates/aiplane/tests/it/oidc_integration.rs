@@ -228,7 +228,7 @@ async fn full_oidc_dance_completes_and_stamps_the_session() {
         .serve(
             Request::builder()
                 .method(Method::GET)
-                .uri(&callback_uri)
+                .uri(callback_uri.as_str())
                 .header("cookie", format!("gw_oidc={csrf}"))
                 .body(Body::empty())
                 .unwrap(),

@@ -26,6 +26,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use rama::graceful::Scope;
 use rama::http::StatusCode;
 use rama::http::layer::error_handling::ErrorHandlerLayer;
 use rama::http::server::HttpServer;
@@ -34,7 +35,6 @@ use rama::http::service::web::extract::State;
 use rama::http::service::web::response::Json;
 use rama::layer::{ArcLayer, Layer};
 use rama::net::address::SocketAddress;
-use rama::rt::Executor;
 use serde_json::json;
 
 use crate::rama_server::RamaState;
@@ -45,6 +45,7 @@ use crate::rama_server::embed_cors::EmbedCorsLayer;
 use crate::rama_server::first_run::FirstRunLayer;
 use crate::rama_server::security_headers::SecurityHeadersLayer;
 use crate::rama_server::setup_api;
+use crate::rama_server::trailing_slash::TrailingSlashLayer;
 use crate::rama_server::{
     api, comfyui_api, messages, metrics, oidc_handlers, openapi, pages, proxy, rag_api, responses,
     sandbox_api, spa,
@@ -1062,7 +1063,9 @@ pub fn router(state: Arc<RamaState>) -> Router<Arc<RamaState>, Endpoint> {
         // path that is not a real file falls back to `index.html` so the
         // client router can resolve it — see `rama_server::spa`.
         .with_get("/", spa::spa_get)
-        .with_get("/{*name}", spa::spa_get)
+        // rama matches a trailing slash only when the pattern allows it, and
+        // documentation directories are served at `/docs/.../`.
+        .with_get("/{*name}/?", spa::spa_get)
 }
 
 /// The complete HTTP service: the router plus the layers that make it
@@ -1109,6 +1112,7 @@ pub fn service(
     let embed_cors = EmbedCorsLayer::new(state.db.clone());
     let router = router(state);
     (
+        TrailingSlashLayer,
         SecurityHeadersLayer,
         V1CorsLayer,
         embed_cors,
@@ -1145,42 +1149,43 @@ const TURN_CANCEL_POLLS: u32 = 12;
 /// Convenience: build the service and start serving on `addr`, shutting down
 /// gracefully on SIGINT / SIGTERM.
 pub async fn serve(state: Arc<RamaState>, addr: SocketAddress) -> anyhow::Result<()> {
-    // `Shutdown::default()` installs the platform's usual signal handling
-    // (SIGINT + SIGTERM); the guard handed to the task is what `listen`
-    // threads into each connection so a signal stops accepting and lets
-    // in-flight requests finish.
-    let graceful = rama::graceful::Shutdown::default();
+    // The default signal (SIGINT + SIGTERM) cancels the scope: the listener
+    // stops accepting and in-flight requests finish. No `grace`: that would
+    // abort open connections, and a chat SSE tail must outlive the connection
+    // drain while `drain_turns` below waits for its turn.
+    let scope = Scope::new().with_default_signal();
     let chats = state.chats.clone();
     let svc = service(state);
 
     // A listen failure has to reach the caller, not just the log. `listen` runs
-    // inside a graceful task now, so its error no longer propagates out of
-    // `serve` on its own — and `shutdown_with_limit` waits for a *signal*
-    // before it waits for guards. Without this channel a bind failure (port
-    // taken, bad bind address) leaves the process alive and waiting forever
-    // with nothing listening, which an orchestrator reads as a healthy unit.
+    // inside a scoped task, so its error does not propagate out of `serve` on
+    // its own, and `join_once_cancelled` waits for a *signal* before it waits
+    // for holders. Without this channel a bind failure (port taken, bad bind
+    // address) leaves the process alive and waiting forever with nothing
+    // listening, which an orchestrator reads as a healthy unit.
     let (listen_err_tx, listen_err_rx) = tokio::sync::oneshot::channel::<String>();
-    graceful.spawn_task_fn(async move |guard| {
-        let exec = Executor::graceful(guard);
-        if let Err(err) = HttpServer::auto(exec).listen(addr, svc).await {
+    let server_scope = scope.clone_weak();
+    scope.spawn_task(async move {
+        if let Err(err) = HttpServer::auto(server_scope).listen(addr, svc).await {
             tracing::error!(error = %err, "rama listen");
             let _ = listen_err_tx.send(err.to_string());
         }
     });
 
+    let connections_drained = async move {
+        scope.cancelled().await;
+        tokio::time::timeout(CONNECTION_DRAIN, scope.join()).await
+    };
     tokio::select! {
-        drained = graceful.shutdown_with_limit(CONNECTION_DRAIN) => {
+        drained = connections_drained => {
             // A drain *timeout* is not a reason to skip the turn drain below —
             // it is the reason to run it. The chat SSE tail holds its
             // connection open for the whole turn, so an in-flight turn is
             // exactly the case that overruns this budget, and returning here
             // would kill it mid-write: the outcome `drain_turns` exists to
             // prevent.
-            if let Err(err) = drained {
-                tracing::warn!(
-                    error = %err,
-                    "connections still open at the drain deadline; draining turns anyway"
-                );
+            if drained.is_err() {
+                tracing::warn!("connections still open at the drain deadline; draining turns anyway");
             }
         }
         Ok(err) = listen_err_rx => {

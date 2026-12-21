@@ -19,7 +19,7 @@ use rama::bytes::Bytes;
 use rama::futures::channel::mpsc;
 use rama::http::service::web::extract::State;
 use rama::http::service::web::response::IntoResponse;
-use rama::http::{HeaderMap, HeaderName, Method, Request, Response, StatusCode};
+use rama::http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use serde_json::{Value, json};
 use session_core::chrome::read_body_to_bytes;
 
@@ -697,7 +697,7 @@ async fn forward_one_round_once(
     let mut http = state.http.post(&url).header("accept-encoding", "identity");
     for (name, value) in headers {
         if is_request_header_forwarded(name) {
-            http = http.header(name.as_str(), value);
+            http = http.header(name.as_str(), value.as_bytes());
         }
     }
     http = http.header("content-type", "application/json");
@@ -2171,11 +2171,8 @@ pub async fn retrieve_model(State(state): State<Arc<RamaState>>, req: Request) -
         Ok(u) => u,
         Err(refusal) => return refusal.into_response(),
     };
-    let raw = parts
-        .uri
-        .path()
-        .strip_prefix("/v1/models/")
-        .unwrap_or_default();
+    let path = parts.uri.path_or_root();
+    let raw = path.strip_prefix("/v1/models/").unwrap_or_default();
     let id = percent_decode(raw);
     let access = state.pool_access_for_token(&user);
     let automatic = if id.is_empty() || !access.allows_model(&id) {
@@ -2488,11 +2485,18 @@ async fn forward(
 
     let mut req = state
         .http
-        .request(method, &url)
+        .request(
+            // reqwest speaks the `http` crate's types, the gateway rama's.
+            method
+                .as_str()
+                .parse()
+                .expect("a method rama parsed is a valid HTTP token"),
+            &url,
+        )
         .header("accept-encoding", "identity");
     for (name, value) in &client_headers {
         if is_request_header_forwarded(name) {
-            req = req.header(name.as_str(), value);
+            req = req.header(name.as_str(), value.as_bytes());
         }
     }
     if let Some(key) = backend.api_key.as_deref() {
@@ -2521,11 +2525,16 @@ async fn forward(
         }
     };
     let status = upstream.status();
-    let forwarded_headers: Vec<(HeaderName, _)> = upstream
+    let forwarded_headers: Vec<(HeaderName, HeaderValue)> = upstream
         .headers()
         .iter()
-        .filter(|(n, _)| is_response_header_forwarded(n))
-        .map(|(n, v)| (n.clone(), v.clone()))
+        .filter_map(|(name, value)| {
+            Some((
+                HeaderName::from_bytes(name.as_str().as_bytes()).ok()?,
+                HeaderValue::from_bytes(value.as_bytes()).ok()?,
+            ))
+        })
+        .filter(|(name, _)| is_response_header_forwarded(name))
         .collect();
     let bytes = match capped_read::read_capped(upstream, capped_read::MODEL_ANSWER_BYTES)
         .await
@@ -2679,11 +2688,18 @@ async fn forward_streaming(
 
     let mut req = state
         .http
-        .request(method, &url)
+        .request(
+            // reqwest speaks the `http` crate's types, the gateway rama's.
+            method
+                .as_str()
+                .parse()
+                .expect("a method rama parsed is a valid HTTP token"),
+            &url,
+        )
         .header("accept-encoding", "identity");
     for (name, value) in &client_headers {
         if is_request_header_forwarded(name) {
-            req = req.header(name.as_str(), value);
+            req = req.header(name.as_str(), value.as_bytes());
         }
     }
     if let Some(key) = backend.api_key.as_deref() {
@@ -2709,11 +2725,16 @@ async fn forward_streaming(
         }
     };
     let status = upstream.status();
-    let forwarded_headers: Vec<(HeaderName, _)> = upstream
+    let forwarded_headers: Vec<(HeaderName, HeaderValue)> = upstream
         .headers()
         .iter()
-        .filter(|(n, _)| is_response_header_forwarded(n))
-        .map(|(n, v)| (n.clone(), v.clone()))
+        .filter_map(|(name, value)| {
+            Some((
+                HeaderName::from_bytes(name.as_str().as_bytes()).ok()?,
+                HeaderValue::from_bytes(value.as_bytes()).ok()?,
+            ))
+        })
+        .filter(|(name, _)| is_response_header_forwarded(name))
         .collect();
 
     // An upstream error on a streaming request isn't SSE — it's a plain JSON
@@ -3625,7 +3646,7 @@ async fn drive_streaming_tool_loop_inner(
                     .body(serialized);
                 for (name, value) in &client_headers {
                     if is_request_header_forwarded(name) {
-                        http = http.header(name.as_str(), value);
+                        http = http.header(name.as_str(), value.as_bytes());
                     }
                 }
                 if let Some(key) = acquired.backend().api_key.as_deref() {

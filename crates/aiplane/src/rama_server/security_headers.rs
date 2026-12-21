@@ -72,7 +72,8 @@ where
     type Error = Infallible;
 
     async fn serve(&self, req: Request) -> Result<Self::Output, Self::Error> {
-        let docs = req.uri().path() == "/docs" || req.uri().path().starts_with("/docs/");
+        let docs =
+            req.uri().path_or_root() == "/docs" || req.uri().path_or_root().starts_with("/docs/");
         let mut resp = self.inner.serve(req).await?;
         let headers = resp.headers_mut();
         for (name, value) in HEADERS {
