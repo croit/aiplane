@@ -40,7 +40,7 @@
 		</thead>
 		<tbody>
 			{#each jobs as job (job.id)}
-				{@const tone = jobTone(job.status)}
+				{const tone = $derived(jobTone(job.status))}
 				<tr data-testid={`comfyui-job-${job.id}`}>
 					<td class="font-mono text-xs text-base-content/60">{job.id}</td>
 					<td><span class="badge badge-sm {toneClass[tone]}">{job.status}</span></td>

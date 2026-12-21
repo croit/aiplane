@@ -78,7 +78,7 @@
 				<p class="text-xs font-semibold text-base-content/60">{t('suspension-slots')}</p>
 				<dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
 					{#each waiting.context.slots as slot (slot.slot)}
-						{@const line = slotLine(slot, t)}
+						{const line = $derived(slotLine(slot, t))}
 						<dt class="text-base-content/70">{line.label}</dt>
 						<dd class="m-0 break-words">{line.value}</dd>
 					{/each}

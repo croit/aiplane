@@ -200,7 +200,7 @@
 		{#if collection.connected_account}<div class="alert alert-info"><span>{t('rag-source-consent-connected')}: {collection.connected_account}</span></div>{/if}
 		<ul class="list rounded-box border border-base-300">
 			{#each refs as source (source.id)}
-				{@const statusSource = collection.search_mode === 'aggregate' ? (refs.find((item) => item.is_primary) ?? source) : source}
+				{const statusSource = $derived(collection.search_mode === 'aggregate' ? (refs.find((item) => item.is_primary) ?? source) : source)}
 				<li class="list-row border-b border-base-300 last:border-b-0">
 					<div class="list-col-grow min-w-0">
 						<div class="flex flex-wrap items-center gap-2">

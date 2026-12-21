@@ -318,11 +318,11 @@
 			</button>
 
 			{#snippet group(name: string, open: boolean, items: NavLink[])}
-				{@const isOpen = name === 'workspace'
+				{const isOpen = $derived(name === 'workspace'
 					? workspaceOpen
 					: name === 'account'
 						? accountOpen
-						: adminOpen}
+						: adminOpen)}
 				<button
 					class="w-full flex items-center gap-1 rounded-lg px-2.5 pt-2.5 pb-0.5 text-[11px] font-semibold tracking-wider text-base-content/50 uppercase hover:text-base-content/75"
 					onclick={() => toggleNavSection(name)}

@@ -568,7 +568,7 @@
 			</header>
 
 			{#key backendName}
-				{@const backend = openrouterBackends.find((candidate) => candidate.name === backendName)}
+				{const backend = $derived(openrouterBackends.find((candidate) => candidate.name === backendName))}
 				{#if backend}
 					<div class="flex flex-wrap items-center gap-3 text-sm">
 						<span class="font-medium">{backend.name}</span>
@@ -611,7 +611,7 @@
 			<div class="divider text-xs uppercase">{t('openrouter-kinds')}</div>
 			<div class="flex flex-col gap-1">
 				{#each kinds as kind (kind)}
-					{@const served = servedKinds[kind]}
+					{const served = $derived(servedKinds[kind])}
 					<div class="flex items-center gap-3 {expanded === kind ? 'rounded-box border border-base-300 p-2' : 'px-2 py-1 hover:bg-base-200/50'}" data-testid={`openrouter-kind-${kind}`}>
 						<input
 							class="checkbox checkbox-sm"
@@ -706,10 +706,10 @@
 										</thead>
 										<tbody>
 											{#each filtered as model (model.id)}
-												{@const entry = (drafts[kind] ?? {})[model.id]}
+												{const entry = $derived((drafts[kind] ?? {})[model.id])}
 												{#if entry}
-													{@const fitting = fittingEndpoints(model, entry)}
-													{@const cheapest = cheapestEndpoint(fitting, kind)}
+													{const fitting = $derived(fittingEndpoints(model, entry))}
+													{const cheapest = $derived(cheapestEndpoint(fitting, kind))}
 													<tr class={entry.selected ? 'bg-primary/10' : ''} data-testid={`openrouter-model-${model.id}`}>
 														<td class={entry.selected ? 'border-s-2 border-primary' : ''}>
 															<input
@@ -790,10 +790,10 @@
 														</td>
 													</tr>
 													{#if openModel === model.id}
-														{@const providers = endpointsFor(model)}
-														{@const visible = sortEndpoints(fitting, providerSort)}
-														{@const hidden = providers.length - visible.length}
-														{@const state = providerStates[model.id] ?? null}
+														{const providers = $derived(endpointsFor(model))}
+														{const visible = $derived(sortEndpoints(fitting, providerSort))}
+														{const hidden = $derived(providers.length - visible.length)}
+														{const state = $derived(providerStates[model.id] ?? null)}
 															<tr class="bg-base-200/40">
 															<td colspan="10" class="p-3">
 																{#if state?.status === 'loading'}
@@ -889,14 +889,14 @@
 						<dialog bind:this={mobileDialog} class="modal p-0" aria-label={kind} onclose={() => (expanded = null)} data-testid="openrouter-mobile">
 							<div class="modal-box flex h-dvh max-h-dvh w-screen max-w-none flex-col rounded-none border-0 bg-base-100 p-0">
 							{#if openModel}
-								{@const entry = (drafts[kind] ?? {})[openModel]}
-								{@const model = models.find((candidate) => candidate.id === openModel) ?? null}
+								{const entry = $derived((drafts[kind] ?? {})[openModel])}
+								{const model = $derived(models.find((candidate) => candidate.id === openModel) ?? null)}
 								{#if model && entry}
-									{@const providers = endpointsFor(model)}
-									{@const fitting = fittingEndpoints(model, entry)}
-								{@const visible = sortEndpoints(fitting, providerSort)}
-									{@const hiddenCount = providers.length - visible.length}
-									{@const cheapest = cheapestEndpoint(fitting, kind)}
+									{const providers = $derived(endpointsFor(model))}
+									{const fitting = $derived(fittingEndpoints(model, entry))}
+								{const visible = $derived(sortEndpoints(fitting, providerSort))}
+									{const hiddenCount = $derived(providers.length - visible.length)}
+									{const cheapest = $derived(cheapestEndpoint(fitting, kind))}
 									<header class="flex items-center gap-2 border-b border-base-300 px-2 py-2">
 										<button class="btn btn-ghost btn-sm" type="button" onclick={() => (openModel = null)}>‹ {t('openrouter-models')}</button>
 										<div class="min-w-0 flex-1">
@@ -1033,7 +1033,7 @@
 									</div>
 									<div class="mt-3 flex flex-col gap-2">
 										{#each mobileModels as model (model.id)}
-											{@const entry = (drafts[kind] ?? {})[model.id]}
+											{const entry = $derived((drafts[kind] ?? {})[model.id])}
 											{#if entry}
 												<div class="card border {entry.selected ? 'border-primary bg-primary/10' : 'border-base-300 bg-base-200/40'}">
 													<div class="flex items-start gap-3 p-3">

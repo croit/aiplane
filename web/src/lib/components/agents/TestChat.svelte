@@ -258,7 +258,7 @@
 						</div>
 					{/if}
 					{#if live.turn.status === 'suspended' && live.suspension}
-						{@const waiting = live.suspension}
+						{const waiting = $derived(live.suspension)}
 						<SuspensionCard
 							class="col-start-2 mt-1 w-full max-w-md"
 							waiting={waitingFrom(waiting, live.tool_calls, views[live.turn.id]?.handoff ?? null)}

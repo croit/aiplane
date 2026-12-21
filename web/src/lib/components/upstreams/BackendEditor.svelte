@@ -254,7 +254,7 @@
 					value they have to look up, and a server that runs one
 					request at a time is a max-inflight they should lower.
 				-->
-				{@const parallelWarning = parallelismMismatch(testResult.detected_max_parallel, maxInflight)}
+				{const parallelWarning = $derived(parallelismMismatch(testResult.detected_max_parallel, maxInflight))}
 				<div class="flex flex-wrap items-center gap-1 text-xs">
 					<span class="badge badge-ghost badge-sm font-mono" title={testResult.detected_version ?? undefined}>{t('backends-detect-profile', { profile: testResult.profile })}</span>
 					{#if parallelWarning !== null}
@@ -301,7 +301,7 @@
 					<span class="text-xs text-base-content/70">{t('backends-field-pools')}</span>
 					<div class="flex flex-col gap-1.5">
 						{#each openRouterKinds as kind (kind)}
-							{@const currentPool = kindSelection[kind]}
+							{const currentPool = $derived(kindSelection[kind])}
 							<div class="flex items-center gap-3">
 								<span class="w-36 flex-none text-sm">{kind}</span>
 								<select

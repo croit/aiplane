@@ -161,7 +161,7 @@
 		<div class="flex flex-wrap items-baseline gap-2 text-sm">
 			<span class="font-medium">{t('system-tokens-grants')}</span>
 			{#each shown.grants as grant (`${grant.kind}:${grant.ref}`)}
-				{@const kind = t(`agents-grant-kind-${grant.kind}`)}
+				{const kind = $derived(t(`agents-grant-kind-${grant.kind}`))}
 				<span class="max-w-full rounded-box border border-base-300 px-2 py-1 wrap-anywhere">
 					{kind.startsWith('agents-grant-kind-') ? grant.kind : kind} {grant.ref}
 				</span>

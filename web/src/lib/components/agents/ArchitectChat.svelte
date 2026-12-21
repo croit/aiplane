@@ -174,7 +174,7 @@
 			{/if}
 		{/snippet}
 		{#snippet inside(live)}
-			{@const path = appliedAgentId ? null : live.tool_calls.map(setupPath).findLast((p) => p !== null)}
+			{const path = $derived(appliedAgentId ? null : live.tool_calls.map(setupPath).findLast((p) => p !== null))}
 			{#if live.tool_calls.some((call) => undoTarget(call)) || path}
 				<div class="flex flex-wrap gap-2">
 					{#each live.tool_calls as call (call.id)}
@@ -199,7 +199,7 @@
 </div>
 
 {#if agentOwner && proposal}
-	{@const unresolved = proposal.unresolved}
+	{const unresolved = $derived(proposal.unresolved)}
 	<section class="card card-border mt-4" aria-label={t('agent-setup-preview')}>
 		<div class="card-body gap-3 p-4">
 			<h4 class="card-title text-base">{t('agent-setup-preview')}</h4>

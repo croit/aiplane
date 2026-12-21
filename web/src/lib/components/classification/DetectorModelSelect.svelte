@@ -25,7 +25,7 @@
 <select class="select select-sm w-full {cls}" bind:value>
 	<option value="">{t('cls-policy-model-none')}</option>
 	{#each groups as group (group.kind)}
-		{@const inGroup = models.filter((m) => m.kind === group.kind)}
+		{const inGroup = $derived(models.filter((m) => m.kind === group.kind))}
 		{#if inGroup.length > 0}
 			<optgroup label={group.label}>
 				{#each inGroup as m (m.id)}

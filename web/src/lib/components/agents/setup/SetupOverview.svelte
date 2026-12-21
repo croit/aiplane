@@ -104,7 +104,7 @@
 
 		<ul class="m-0 flex list-none flex-col gap-2.5 p-0">
 			{#each sections as step (step)}
-				{@const status = sectionStatus(step, ws.spec, todos)}
+				{const status = $derived(sectionStatus(step, ws.spec, todos))}
 				<li class="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-3.5 rounded-box border bg-base-200 p-3.5 {status === 'open' ? 'border-warning/50' : 'border-base-300'}">
 					<span class="grid size-10 place-items-center rounded-field bg-base-300 text-lg" aria-hidden="true">{ICONS[step]}</span>
 					<div class="min-w-0">

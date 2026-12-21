@@ -46,7 +46,7 @@
 </script>
 
 {#if classification.level}
-	{@const current = classification.level}
+	{const current = $derived(classification.level)}
 	{#if options.length === 0}
 		<span class={levelBadgeClass(current.color)} title={cause ? t(cause.key, cause.args) : undefined} data-classification-badge>{current.name}</span>
 	{:else}

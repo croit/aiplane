@@ -24,10 +24,10 @@
 </script>
 
 {#snippet callRow(call: ToolCall)}
-	{@const input = prettyToolPayload(call.arguments_json)}
-	{@const output = call.output_json ? prettyToolPayload(call.output_json) : null}
-	{@const status = presentedToolCallStatus(call.status, turnStatus)}
-	{@const provider = call.name === 'search_web' ? searchProviderFromOutput(call.output_json) : null}
+	{const input = $derived(prettyToolPayload(call.arguments_json))}
+	{const output = $derived(call.output_json ? prettyToolPayload(call.output_json) : null)}
+	{const status = $derived(presentedToolCallStatus(call.status, turnStatus))}
+	{const provider = $derived(call.name === 'search_web' ? searchProviderFromOutput(call.output_json) : null)}
 	<details class="collapse collapse-arrow rounded-lg bg-base-200/60">
 		<summary class="collapse-title flex min-h-8 items-center gap-2 py-1.5 text-sm">
 			{#if call.status === 'completed'}

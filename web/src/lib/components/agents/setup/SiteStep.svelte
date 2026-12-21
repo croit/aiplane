@@ -149,8 +149,8 @@
 		<legend class="font-semibold">{t('agents-setup-voice')}</legend>
 		<span class="text-sm text-base-content/60">{t('agents-setup-voice-hint')}</span>
 		{#each [{ dir: 'input', field: 'transcriptionModel', kind: 'transcription' }, { dir: 'output', field: 'speechModel', kind: 'speech' }] as const as row (row.dir)}
-			{@const available = voiceOffered(row.kind, voice[row.field], ws.resources)}
-			{@const fallback = defaults?.[row.kind] ?? null}
+			{const available = $derived(voiceOffered(row.kind, voice[row.field], ws.resources))}
+			{const fallback = $derived(defaults?.[row.kind] ?? null)}
 			{#if !available}
 				<div class="alert alert-info text-sm" role="status"><span>{t(`agents-setup-voice-unavailable-${row.dir}`)}</span></div>
 			{/if}

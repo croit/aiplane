@@ -35,7 +35,7 @@
 			</div>
 			<ul class="m-0 list-none space-y-2 p-0">
 				{#each group.keys as k (k)}
-					{@const d = current.get(k)}
+					{const d = $derived(current.get(k))}
 					{#if d}
 						<li class="rounded-box border border-base-300 p-3">
 							<div class="flex flex-wrap items-center gap-2">

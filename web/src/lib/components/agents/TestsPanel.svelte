@@ -163,7 +163,7 @@
 	</div>
 
 	{#if editing}
-		{@const form = editing.form}
+		{const form = $derived(editing.form)}
 		<div class="card card-border border-primary">
 			<div class="card-body gap-4 p-4">
 				<label class="flex flex-col gap-1">
@@ -362,7 +362,7 @@
 			{#if r.report.error}<div class="alert alert-error text-sm" role="alert"><span>{t('agents-tests-stopped')} {r.report.error}</span></div>{/if}
 			<div class="grid gap-3 lg:grid-cols-3">
 				{#each SECTIONS as name (name)}
-					{@const section = r.report[name]}
+					{const section = $derived(r.report[name])}
 					<div class="rounded-box border border-base-300 p-3">
 						<div class="flex items-center gap-2">
 							<span class="font-semibold">{t(`agents-tests-section-${name}`)}</span>

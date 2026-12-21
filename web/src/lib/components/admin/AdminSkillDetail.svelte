@@ -69,7 +69,7 @@
 			<div class="mt-3 flex flex-col">
 				{#if groups.length === 0}<p class="text-sm text-base-content/60">{t('skills-grant-dialog-no-roles-part1')} <code class="font-mono text-xs">/admin/groups</code> {t('skills-grant-dialog-no-roles-part2')}</p>{/if}
 				{#each groups as group}
-					{@const inherited = skill.all_skills_groups.includes(group)}
+					{const inherited = $derived(skill.all_skills_groups.includes(group))}
 					<label class="flex min-h-11 cursor-pointer items-center gap-2 py-1.5">
 						<input type="checkbox" class="checkbox checkbox-sm" checked={inherited || selectedGroups.includes(group)} disabled={inherited} onchange={(event) => toggle(group, event.currentTarget.checked)} />
 						<span class="font-mono text-sm">{group}</span>
