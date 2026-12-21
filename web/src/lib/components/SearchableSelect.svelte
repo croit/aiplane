@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import { fromAction } from 'svelte/attachments';
 	import { t } from '#lib/i18n.svelte.js';
 	import { filterSearchOptions, nextEnabledOptionIndex, type SearchOption } from '#lib/searchable-select.js';
 	import { summarizeSelection, toggleValue } from '#lib/multi-select.js';
@@ -231,7 +232,7 @@
 
 	{#if open}
 		<div
-			use:raise
+			{@attach fromAction(raise)}
 			popover="manual"
 			class="fixed z-50 m-0 flex flex-col overflow-hidden rounded-box border border-base-300 bg-base-100 p-2 text-base-content shadow-xl"
 			style:left="{placement.left}px"

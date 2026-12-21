@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { renderMarkdown } from '#lib/markdown.js';
 	import type { MarkdownImage } from '#lib/markdown.js';
 	import { t } from '#lib/i18n.svelte.js';
@@ -38,4 +39,4 @@
 </script>
 
 <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-<div class={className} use:clickControls>{@html html}</div>
+<div class={className} {@attach fromAction(clickControls)}>{@html html}</div>

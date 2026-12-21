@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { beforeNavigate } from '$app/navigation';
 	import { adminJson, adminPost, adminPut } from '#lib/admin-client.js';
 	import { t, n } from '#lib/i18n.svelte.js';
@@ -35,8 +35,9 @@
 		min: number | null;
 	}
 
+	// Keep the initial account selection when a refresh replaces the props.
 	let backendName = $state(
-		backends.find((backend) => backend.provider === 'openrouter')?.name ?? ''
+		untrack(() => backends.find((backend) => backend.provider === 'openrouter')?.name ?? '')
 	);
 	let openrouterBackends = $derived(backends.filter((backend) => backend.provider === 'openrouter'));
 	let kinds = $derived(poolKinds.filter((kind) => kind !== 'ocr'));
