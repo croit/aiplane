@@ -61,5 +61,6 @@ system-token-error-either-permission = 请让管理员为您所在的某个组�
 system-token-error-not-managed = 此处没有您可以管理的独立系统主体。只有创建者或管理员可以查看或修改它。
 system-token-error-chat-tool = 此工具仅在聊天中可用，不能授予独立系统主体。
 system-token-error-person-tool = 此工具需要已登录的用户，不能授予独立系统主体。
+system-token-error-tool-settings = 工具设置无效。请提供工具总开关，并为已授权的功能键使用 off、on 或 auto。
 groups-field-use-agent-environment = 代理环境
 groups-field-use-agent-environment-help = 成员可以为其个人智能体启用并使用持久环境。管理员已拥有此权限。此权限不授予代理管理权限或工具访问权限。

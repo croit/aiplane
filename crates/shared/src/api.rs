@@ -85,6 +85,14 @@ pub struct UpdateTokenToolsRequest {
     pub tool_states: std::collections::BTreeMap<String, String>,
 }
 
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct TokenToolsSaved {
+    /// Always `true`.
+    pub ok: bool,
+    pub tools_enabled: bool,
+    pub tool_states: std::collections::BTreeMap<String, String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct CreateTokenResponse {
     pub token: TokenSummary,

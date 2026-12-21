@@ -20,25 +20,36 @@
 //! are capped again at authentication (`grant_holding::capped_to_minter`).
 
 use session_core::i18n::{Lang, t};
-use std::collections::{HashMap, hash_map::Entry};
-use std::sync::Arc;
+use std::{
+    collections::{HashMap, HashSet, hash_map::Entry},
+    sync::Arc,
+};
 
 use jiff::Timestamp;
 use rama::http::service::web::extract::State;
-use rama::http::{Request, Response, StatusCode};
+use rama::http::{Method, Request, Response, StatusCode};
 use serde::Deserialize;
+use shared::api::{TokenToolsSaved, UpdateTokenToolsRequest};
 
 use super::json_agents::guard_principal;
+use super::json_tokens::{TokenPriorityRequest, check_priority, priority_limits_for};
+use super::tool_toggles::{
+    CapabilityEntry, entries_for_tools, sort_entries, validate_token_states,
+};
 use super::{bad_request, internal, json_error, json_ok, no_content, not_found, raw_path_segment};
 use aiplane_agents::db::agents::{self as agents_db, Access};
 use aiplane_agents::db::system_principals::GrantChange;
 use aiplane_agents::db::{agent_audit, system_principals as sp_db};
 use aiplane_core::server::auth::token;
-use aiplane_core::server::db::{WriteTx, users};
+use aiplane_core::server::db::{
+    WriteTx, mcp_catalog, system_token_tool_prefs, token_tool_prefs, users,
+};
 use aiplane_core::server::principal::GrantKind;
+use aiplane_core::server::priority::Priority;
 use aiplane_core::server::rbac::Resolver;
 use aiplane_runtime::rama_server::state::RamaState;
 use aiplane_runtime::server::grant_holding::{self, HoldRefusal};
+use aiplane_runtime::server::tools::catalog;
 
 /// Session + agent-management permission, or the 401/403 to return.
 pub(crate) async fn require_agent_manager(
@@ -119,6 +130,8 @@ struct PrincipalWrite {
     current: users::User,
     is_agent: bool,
     is_admin: bool,
+    max_priority: Priority,
+    default_priority: Priority,
 }
 
 async fn begin_principal_write(
@@ -158,12 +171,16 @@ async fn begin_principal_write(
     } else {
         guard_standalone_principal(&policy, &current, &principal, lang)?;
     }
+    let default_priority = state.config().gateway.default_priority;
+    let (_, max_priority) = priority_limits_for(&policy, &current.roles, default_priority);
     Ok(PrincipalWrite {
         tx,
         principal,
         current,
         is_agent,
         is_admin: policy.is_admin(&groups),
+        max_priority,
+        default_priority,
     })
 }
 
@@ -314,6 +331,7 @@ pub struct SystemTokenView {
     #[schemars(with = "shared::api::TimestampSchema")]
     pub expires_at: Timestamp,
     pub revoked: bool,
+    pub priority: Option<Priority>,
 }
 
 impl SystemTokenView {
@@ -329,6 +347,7 @@ impl SystemTokenView {
             last_used_at: t.last_used_at,
             expires_at: t.expires_at,
             revoked: t.revoked_at.is_some(),
+            priority: t.priority,
         }
     }
 }
@@ -869,8 +888,15 @@ pub async fn revoke_grant(State(state): State<Arc<RamaState>>, req: Request) -> 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct TokenBody {
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "token_ttl_days")]
     pub ttl_days: Option<i64>,
+    #[schemars(with = "Option<Priority>")]
+    priority: Option<serde_json::Value>,
+}
+
+fn token_ttl_days<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<i64>, D::Error> {
+    Option::<i64>::deserialize(value)
+        .map_err(|error| serde::de::Error::custom(format_args!("ttl_days: {error}")))
 }
 
 /// POST /api/v0/system-principals/{id}/tokens — issue a `gws_` token, capped
@@ -887,9 +913,10 @@ pub async fn issue_token(State(state): State<Arc<RamaState>>, req: Request) -> R
     if let Err(response) = refuse_organization_execution(&state, &p.id, lang).await {
         return response;
     }
-    let body: TokenBody = match super::read_json(req.into_body(), "the token body").await {
-        Ok(b) => b,
-        Err(resp) => return resp,
+    let body: TokenBody = or_return!(super::read_json(req.into_body(), "the token body").await);
+    let priority = match body.priority.map(serde_json::from_value).transpose() {
+        Ok(priority) => priority,
+        Err(_) => return bad_request(t(lang, "priority-error-issue-body")),
     };
     let (name, expires_at) = match token::token_terms(
         &body.name,
@@ -911,6 +938,11 @@ pub async fn issue_token(State(state): State<Arc<RamaState>>, req: Request) -> R
             ),
         );
     }
+    or_return!(check_priority(
+        Some(priority.unwrap_or(write.default_priority)),
+        write.max_priority,
+        lang,
+    ));
     or_return!(manager_holds_every_grant(&state, &mut write).await);
     let (plaintext, hash) = token::mint_system();
     let token = or_return!(
@@ -921,6 +953,7 @@ pub async fn issue_token(State(state): State<Arc<RamaState>>, req: Request) -> R
             &hash,
             expires_at,
             &write.current.id,
+            priority,
         )
         .await
         .map_err(internal)
@@ -931,6 +964,208 @@ pub async fn issue_token(State(state): State<Arc<RamaState>>, req: Request) -> R
         IssuedSystemToken {
             token: SystemTokenView::of(&token, Some(write.current)),
             plaintext,
+        },
+    )
+}
+
+/// PUT /api/v0/system-principals/{id}/tokens/{token_id}/priority
+pub async fn token_priority(State(state): State<Arc<RamaState>>, req: Request) -> Response {
+    let lang = Lang::from_request(req.headers());
+    let manager = or_return!(require_principal_manager(&state, &req, true).await);
+    let principal = or_return!(principal_at(&state, &req, &manager, 3, Access::Write).await);
+    or_return!(refuse_organization_execution(&state, &principal.id, lang).await);
+    let Some(token_id) = raw_path_segment(&req, 1) else {
+        return bad_request(t(lang, "priority-error-body"));
+    };
+    let body: TokenPriorityRequest = match super::read_json(req.into_body(), "token priority").await
+    {
+        Ok(body) => body,
+        Err(_) => return bad_request(t(lang, "priority-error-body")),
+    };
+    let mut write = or_return!(begin_principal_write(&state, &manager, &principal.id, lang).await);
+    or_return!(check_priority(
+        Some(body.priority.unwrap_or(write.default_priority)),
+        write.max_priority,
+        lang,
+    ));
+    let saved = match sp_db::set_token_priority_in(
+        &mut write.tx,
+        &principal.id,
+        &token_id,
+        body.priority,
+        &write.current.id,
+    )
+    .await
+    {
+        Ok(saved) => saved,
+        Err(err) => {
+            tracing::error!(%err, "saving system token priority");
+            return internal(t(lang, "priority-error-internal"));
+        }
+    };
+    if !saved {
+        return not_found(t(lang, "priority-error-not-found"));
+    }
+    or_return!(write.tx.commit().await.map_err(internal));
+    json_ok(StatusCode::OK, body)
+}
+
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub struct SystemTokenToolsView {
+    #[serde(flatten)]
+    pub settings: TokenToolsSaved,
+    /// Picker metadata; `tool_states` supplies the mode for each tool or skill.
+    pub capabilities: Vec<CapabilityEntry>,
+}
+
+async fn token_capabilities(
+    state: &RamaState,
+    tx: &mut WriteTx,
+    principal_id: &str,
+    lang: Lang,
+) -> Result<Vec<CapabilityEntry>, aiplane_core::server::db::DbError> {
+    let grants = sp_db::grants_in(tx, principal_id).await?;
+    let available = state.grantable_tool_ids();
+    let mut tools = Vec::new();
+    let mut capabilities = Vec::new();
+    for grant in &grants {
+        match grant.kind {
+            GrantKind::Tool
+                if catalog::system_bearer_tool(&grant.reference)
+                    && available.contains(&grant.reference) =>
+            {
+                tools.push(grant.reference.clone());
+            }
+            GrantKind::Connector => {
+                if let Some(connector) = mcp_catalog::get_in(tx, &grant.reference).await?
+                    && connector.enabled
+                    && connector.has_shared_identity()
+                {
+                    capabilities.push(CapabilityEntry::connector(connector));
+                }
+            }
+            _ => {}
+        }
+    }
+    let has_skill_loader = tools.iter().any(|id| id == catalog::READ_SKILL_ID);
+    capabilities.extend(
+        entries_for_tools(state, &tools, lang)
+            .into_iter()
+            .filter(|entry| entry.key != catalog::READ_SKILL_ID)
+            .map(CapabilityEntry::tool),
+    );
+    if has_skill_loader && let Some(skills) = state.skills() {
+        let skills = skills.current();
+        for grant in grants
+            .into_iter()
+            .filter(|grant| grant.kind == GrantKind::Skill)
+        {
+            if let Some(skill) = skills.get(&grant.reference) {
+                capabilities.push(CapabilityEntry::skill(grant.reference, Some(skill)));
+            }
+        }
+    }
+    sort_entries(&mut capabilities, |entry| entry);
+    Ok(capabilities)
+}
+
+/// GET or PUT /api/v0/system-principals/{id}/tokens/{token_id}/tools
+pub async fn token_tools(State(state): State<Arc<RamaState>>, req: Request) -> Response {
+    let lang = Lang::from_request(req.headers());
+    let manager = or_return!(require_principal_manager(&state, &req, true).await);
+    let principal = or_return!(principal_at(&state, &req, &manager, 3, Access::Write).await);
+    or_return!(refuse_organization_execution(&state, &principal.id, lang).await);
+    let Some(token_id) = raw_path_segment(&req, 1) else {
+        return not_found(t(lang, "priority-error-not-found"));
+    };
+    let body: Option<UpdateTokenToolsRequest> = if req.method() == Method::PUT {
+        match super::read_json(req.into_body(), "the token tool settings").await {
+            Ok(body) => Some(body),
+            Err(_) => return bad_request(t(lang, "system-token-error-tool-settings")),
+        }
+    } else {
+        None
+    };
+    let PrincipalWrite {
+        mut tx, current, ..
+    } = or_return!(begin_principal_write(&state, &manager, &principal.id, lang).await);
+    let existing = or_return!(
+        sp_db::token_tools_enabled_in(&mut tx, &principal.id, &token_id)
+            .await
+            .map_err(internal)
+    );
+    let Some(tools_enabled) = existing else {
+        return not_found(t(lang, "priority-error-not-found"));
+    };
+    let capabilities = or_return!(
+        token_capabilities(&state, &mut tx, &principal.id, lang)
+            .await
+            .map_err(internal)
+    );
+    let keys: HashSet<_> = capabilities
+        .iter()
+        .map(|entry| {
+            if entry.kind == "skill" {
+                format!("skill:{}", entry.key)
+            } else {
+                entry.key.clone()
+            }
+        })
+        .collect();
+    if let Some(body) = body {
+        let Ok(states) = validate_token_states(&keys, &body.tool_states) else {
+            return bad_request(t(lang, "system-token-error-tool-settings"));
+        };
+        let updated = or_return!(
+            sp_db::set_token_tools_in(
+                &mut tx,
+                &principal.id,
+                &token_id,
+                body.tools_enabled,
+                &states,
+                &current.id,
+            )
+            .await
+            .map_err(internal)
+        );
+        if !updated {
+            return not_found(t(lang, "priority-error-not-found"));
+        }
+        or_return!(tx.commit().await.map_err(internal));
+        return json_ok(
+            StatusCode::OK,
+            TokenToolsSaved {
+                ok: true,
+                tools_enabled: body.tools_enabled,
+                tool_states: body.tool_states,
+            },
+        );
+    }
+
+    let stored = or_return!(
+        system_token_tool_prefs::states_for_token(&mut *tx, &token_id)
+            .await
+            .map_err(internal)
+    );
+    or_return!(tx.commit().await.map_err(internal));
+    json_ok(
+        StatusCode::OK,
+        SystemTokenToolsView {
+            settings: TokenToolsSaved {
+                ok: true,
+                tools_enabled,
+                tool_states: keys
+                    .into_iter()
+                    .map(|key| {
+                        let mode = stored
+                            .get(&key)
+                            .copied()
+                            .unwrap_or(system_token_tool_prefs::DEFAULT_MODE);
+                        (key, token_tool_prefs::mode_name(mode).into())
+                    })
+                    .collect(),
+            },
+            capabilities,
         },
     )
 }
@@ -1000,6 +1235,49 @@ mod tests {
         assert_eq!(views[0].granted_by_email, None);
         assert_eq!(views[0].granted_by_name, None);
         assert_eq!(views[0].pools, Some(None));
+    }
+
+    #[tokio::test]
+    async fn token_priority_and_tool_settings_require_a_session() {
+        use aiplane_core::rama_server::session::SessionStore;
+        use aiplane_core::server::{
+            config::Config, db, upstreams::UpstreamRegistry, usage::UsageHandle,
+        };
+        use aiplane_runtime::server::{AppState, tools::ToolRegistry};
+
+        let db = db::open(std::path::Path::new(":memory:")).await.unwrap();
+        let app = AppState::new(
+            Config::default(),
+            db.clone(),
+            UpstreamRegistry::new(&Default::default()).unwrap(),
+            Arc::new(ToolRegistry::new()),
+            Arc::new(Resolver::empty()),
+        );
+        let state = State(Arc::new(RamaState::new(
+            app,
+            SessionStore::new(db, [0; 32]),
+            UsageHandle::disabled(),
+        )));
+        let req = Request::builder()
+            .method("PUT")
+            .uri("/api/v0/system-principals/principal/tokens/token/priority")
+            .body(rama::http::Body::empty())
+            .unwrap();
+        assert_eq!(
+            token_priority(state.clone(), req).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        for method in [Method::GET, Method::PUT] {
+            let req = Request::builder()
+                .method(method)
+                .uri("/api/v0/system-principals/principal/tokens/token/tools")
+                .body(rama::http::Body::empty())
+                .unwrap();
+            assert_eq!(
+                token_tools(state.clone(), req).await.status(),
+                StatusCode::UNAUTHORIZED
+            );
+        }
     }
 
     #[test]

@@ -353,9 +353,7 @@ pub fn acts_for_person(tool_id: &str) -> bool {
 }
 
 /// The toggle keys that govern at least one tool a `/v1` caller can use —
-/// what an API token's tool panel may offer. A key whose every tool is
-/// [`requires_chat_session`] is a switch that never does anything for a token,
-/// because the proxy path drops those ids before the token's choice is read.
+/// what an API token's tool panel may offer.
 pub fn api_keys<'a>(tool_ids: impl IntoIterator<Item = &'a str>) -> HashSet<String> {
     tool_ids
         .into_iter()

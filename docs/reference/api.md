@@ -298,6 +298,24 @@ can read and returns 403 when neither permission is held. `GET /api/v0/me`
 reports `can_manage_system_tokens`; omitting it in
 `PUT /api/v0/admin/groups` preserves the group's setting. Principal and token
 views expose `created_by` and nullable `created_by_email` and `created_by_name`.
+System token issuance accepts optional `priority` (`low`, `medium`, `high` or
+`null`). `PUT /api/v0/system-principals/{id}/tokens/{token_id}/priority`
+requires the principal's write access and accepts and returns `{priority}`.
+An omitted or `null` value requests the gateway default. Both issuing and
+updating return `403` if the resulting priority exceeds a non-admin's
+inherited priority. Token views show `null` for an unset override; that bearer
+uses the gateway default when request prioritization is enabled.
+`GET` and `PUT /api/v0/system-principals/{id}/tokens/{token_id}/tools`
+both require the principal's write access and return
+`{ok, tools_enabled, tool_states}`. The GET also returns `capabilities`, the
+picker metadata for eligible granted tools and skills, with their effective
+modes in `tool_states`. Tools use their catalog key; skills use `skill:<key>`
+in `tool_states`. The PUT accepts `{tools_enabled, tool_states}` and replaces
+explicit states. Priority and tool settings updates return `404` for revoked
+or expired tokens. The master switch defaults to On for new
+system tokens and Off for personal tokens. Missing system token states default
+to On; explicit states are `off`, `on`, or `auto`. Person tools and per-user
+connectors are excluded.
 See [system token management](../auth.md#management-api).
 
 Grant views in the principal list, principal detail and agent detail expose
@@ -848,6 +866,9 @@ Debug fixture routes exist only in development builds.
 | `POST /api/v0/system-principals/{id}/grants/revoke` |
 | `POST /api/v0/system-principals/{id}/tokens` |
 | `POST /api/v0/system-principals/{id}/tokens/{token_id}/revoke` |
+| `PUT /api/v0/system-principals/{id}/tokens/{token_id}/priority` |
+| `GET /api/v0/system-principals/{id}/tokens/{token_id}/tools` |
+| `PUT /api/v0/system-principals/{id}/tokens/{token_id}/tools` |
 | `GET /api/v0/tokens` |
 | `POST /api/v0/tokens` |
 | `GET /api/v0/tokens/details` |

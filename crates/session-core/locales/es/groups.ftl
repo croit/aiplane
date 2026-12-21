@@ -62,5 +62,6 @@ system-token-error-either-permission = Pide a un administrador que habilite la g
 system-token-error-not-managed = No hay ninguna identidad de sistema independiente que puedas gestionar aquí. Solo quien la creó o un administrador puede verla o modificarla.
 system-token-error-chat-tool = Esta herramienta solo está disponible en el chat y no puede concederse a una identidad de sistema independiente.
 system-token-error-person-tool = Esta herramienta requiere una persona con sesión iniciada y no puede concederse a una identidad de sistema independiente.
+system-token-error-tool-settings = Configuración de herramientas inválida. Indique el interruptor de herramientas y use off, on o auto para las claves de capacidades concedidas.
 groups-field-use-agent-environment = Entorno de agente
 groups-field-use-agent-environment-help = Los miembros pueden activar y usar el entorno persistente de sus agentes personales. Los administradores ya tienen este permiso. No concede gestión de agentes ni acceso a herramientas.

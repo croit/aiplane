@@ -19,6 +19,7 @@ use crate::rama_server::pages::json_embed_keys as embed_keys;
 use crate::rama_server::pages::json_inbox as inbox;
 use crate::rama_server::pages::json_organizations as organizations;
 use crate::rama_server::pages::json_principals as principals;
+use crate::rama_server::pages::json_tokens::TokenPriorityRequest;
 
 pub(super) fn operations() -> Vec<Op> {
     const GRANT_ATTRIBUTION: &str = "Grants include `granted_by` and the grantor's nullable `granted_by_name` and `granted_by_email`.";
@@ -92,7 +93,9 @@ pub(super) fn operations() -> Vec<Op> {
                 "Issues a token only if the caller holds every grant. Standalone tokens use the ",
                 "principal's grants without a request-time minter cap. Requires `can_manage_agents` ",
                 "and a write share for an agent principal, or `can_manage_system_tokens` and creator ",
-                "or administrator access for a standalone principal."
+                "or administrator access for a standalone principal. An omitted or null priority ",
+                "requests the gateway default. The resulting priority cannot exceed a non-admin ",
+                "caller's inherited request priority."
             ))
             .body(json::<principals::TokenBody>())
             .created(json::<principals::IssuedSystemToken>())
@@ -104,6 +107,34 @@ pub(super) fn operations() -> Vec<Op> {
         .description(WRITE_PRINCIPAL)
         .no_content()
         .errors(&[400, 403, 404]),
+        put(
+            "/api/v0/system-principals/{id}/tokens/{token_id}/priority",
+            Access::Session,
+        )
+        .description(concat!(
+            "Sets a live system token's priority, or clears it with null to use the gateway default. ",
+            "The resulting priority cannot exceed a non-admin caller's inherited request priority. ",
+            "Requires write access to the principal."
+        ))
+        .body(json::<TokenPriorityRequest>())
+        .ok(json::<TokenPriorityRequest>())
+        .errors(&[400, 403, 404]),
+        get("/api/v0/system-principals/{id}/tokens/{token_id}/tools", Access::Session)
+            .description(concat!(
+                "Reads the master tool switch and the On, Off or Auto states of the principal's ",
+                "eligible granted capabilities, with picker metadata. Person tools and per-user connectors are omitted. ",
+                "Requires write access to the principal."
+            ))
+            .ok(json::<principals::SystemTokenToolsView>())
+            .errors(&[403, 404]),
+        put("/api/v0/system-principals/{id}/tokens/{token_id}/tools", Access::Session)
+            .description(concat!(
+                "Sets a live system token's master tool switch and replaces explicit capability states. ",
+                "Missing states default to On. Requires write access to the principal."
+            ))
+            .body(json::<shared::api::UpdateTokenToolsRequest>())
+            .ok(json::<shared::api::TokenToolsSaved>())
+            .errors(&[400, 403, 404]),
         get("/api/v0/agent-resources", Access::Session)
             .description(concat!(
                 "Lists grantable resources. With no `agent_id`, requires agent management. ",

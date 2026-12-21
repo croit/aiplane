@@ -444,8 +444,14 @@ The principal-aware entry points on `AppState` are
 `pool_access_for_principal`, `mcp_layer_for` and `mcp_grant_for_principal`;
 `Resolver::principal_resource_allowed` / `principal_skills` do the same for
 tools that check a resource themselves (`rag_*`, `read_skill`). On the `/v1`
-path eligible granted tools are offered directly, without token tool prefs
-or Auto disclosure.
+path the token's master switch must be On for any gateway tools to be
+offered. It defaults to On for system tokens and Off for personal tokens.
+The token's capability states narrow its granted tools, connector
+families, and skills: an omitted state or On offers the capability
+immediately, Off removes it, and Auto discloses it through
+`search_gateway_tools`. The skill loader is offered immediately if any
+granted skill is On, or through search if any is Auto and none is On.
+It can load only granted skills whose state is On or Auto.
 
 For standalone principals, the grantable tool set is the manager's grantable
 tools filtered by the same `system_bearer_tool` rule that governs `gws_` bearer
@@ -455,9 +461,12 @@ and the `enable_tools` bootstrap. A grouped catalog entry appears only when it
 contains a grantable, bearer-usable ID and offers only those IDs. Agents still
 have their own grantable catalog for agent runs.
 
-The same holds for a headless run as a principal (`headless::drive` with
-`Principal::System`, the agent path): its offer is its grants, and a call to a
-registered tool outside them is answered with a `not granted` refusal instead
+Setting a system token's [request priority](auth.md#management-api) affects
+scheduling only; the same principal grants bound its tools and models.
+
+For a headless run as a principal (`headless::drive` with
+`Principal::System`, the agent path), the offer comes from the principal's
+grants. A call to a registered tool outside them receives a `not granted` refusal instead
 of the chat path's auto-enable. Inside an agent run every call's decision is
 also written to `agent_audit` with the call chain
 ([`agent-runs.md`](agent-runs.md#the-call-chain)).
@@ -479,8 +488,8 @@ change is written to `agent_audit` in the same transaction.
 
 On `POST /v1/chat/completions`, `/v1/responses` and `/v1/messages`:
 
-1. Compute the caller's allowed set (roles → ids → resolvable in the
-   `ToolSource`).
+1. Compute the caller's allowed set from their roles and connections or from
+   the system principal's grants, retaining tools resolvable in the `ToolSource`.
 2. Drop anything `requires_chat_session` — the proxy paths have no chat turn,
    so advertising those would hand the model a guaranteed error rather than a
    completion. It is a single source of truth precisely so the advertise filter
@@ -490,8 +499,8 @@ On `POST /v1/chat/completions`, `/v1/responses` and `/v1/messages`:
    advertised immediately. **Auto** is reachable through the small
    `search_gateway_tools` definition; a matching search exposes at most five
    schemas in the next model round. The search and all tools it activates are
-   confined to the token's RBAC and per-user grants. A token with its master
-   switch off takes the byte-dumb path.
+   confined to the token's underlying user or principal grants. With the
+   master switch Off, no gateway tools are injected.
 4. If the request body already carries `tools`, **union** with the offered set,
    de-duped by `function.name`. Client-supplied tools are never executed here —
    they round-trip to the client like normal OpenAI tools, so gateway tools and

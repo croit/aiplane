@@ -513,7 +513,7 @@ pub async fn set_priority(
     Ok(())
 }
 
-pub(super) fn decode_priority(
+pub fn decode_priority(
     value: Option<String>,
 ) -> Result<Option<crate::server::priority::Priority>, DbError> {
     value
@@ -533,6 +533,17 @@ mod tests {
     use super::*;
     use crate::server::db::open;
     use std::path::Path;
+
+    #[test]
+    fn decodes_only_supported_database_priorities() {
+        use crate::server::priority::Priority;
+        assert_eq!(decode_priority(None).unwrap(), None);
+        assert_eq!(
+            decode_priority(Some("low".into())).unwrap(),
+            Some(Priority::Low)
+        );
+        assert!(decode_priority(Some("urgent".into())).is_err());
+    }
 
     async fn fresh() -> Pool {
         open(Path::new(":memory:")).await.unwrap()

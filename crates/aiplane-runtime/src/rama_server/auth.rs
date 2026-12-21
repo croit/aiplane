@@ -169,17 +169,18 @@ async fn require_system_bearer(state: &RamaState, bearer: &str) -> Result<UserCt
         });
     }
 
+    let config = state.config();
     Ok(UserCtx {
-        priority: state
-            .config()
-            .gateway
-            .priority_enabled
-            .then_some(state.config().gateway.default_priority),
+        priority: config.gateway.priority_enabled.then(|| {
+            token_row
+                .priority
+                .unwrap_or(config.gateway.default_priority)
+        }),
         user_email: principal.name.clone(),
         principal: Principal::System(principal),
         token_id: token_row.id,
         token_name: token_row.name,
-        tools_enabled: true,
+        tools_enabled: token_row.tools_enabled,
         allowed_models: None,
     })
 }

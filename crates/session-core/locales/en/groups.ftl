@@ -62,5 +62,6 @@ system-token-error-either-permission = Ask an administrator to enable agent mana
 system-token-error-not-managed = There is no standalone system principal you manage. Only its creator or an administrator can see or change it.
 system-token-error-chat-tool = This tool is only available in chat and cannot be granted to a standalone system principal.
 system-token-error-person-tool = This tool needs a signed-in person and cannot be granted to a standalone system principal.
+system-token-error-tool-settings = Invalid tool settings. Provide the tool switch and use off, on or auto for granted capability keys.
 groups-field-use-agent-environment = Agent environment
 groups-field-use-agent-environment-help = Members can turn on and use the persistent environment of their personal agents. Admins hold this already. This permission does not grant agent management or tool access.

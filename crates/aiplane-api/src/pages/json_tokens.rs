@@ -15,6 +15,7 @@ use aiplane_core::server::db::{
 };
 use aiplane_core::server::limits::LimitStatus;
 use aiplane_core::server::priority::Priority;
+use aiplane_core::server::rbac::Resolver;
 use aiplane_core::server::upstreams::PoolAccess;
 use aiplane_runtime::rama_server::state::RamaState;
 
@@ -101,15 +102,58 @@ pub fn priority_limits(
     state: &RamaState,
     user: &aiplane_core::server::db::users::User,
 ) -> (Priority, Priority) {
-    let inherited = state
-        .rbac
-        .request_priority(&user.roles, state.config().gateway.default_priority);
-    let maximum = if super::is_admin(state, user) {
+    priority_limits_for(
+        &state.rbac,
+        &user.roles,
+        state.config().gateway.default_priority,
+    )
+}
+
+pub(super) fn priority_limits_for(
+    policy: &Resolver,
+    roles: &[String],
+    default: Priority,
+) -> (Priority, Priority) {
+    let inherited = policy.request_priority(roles, default);
+    let maximum = if policy.is_admin(&policy.role_ids_for(roles)) {
         Priority::High
     } else {
         inherited
     };
     (inherited, maximum)
+}
+
+pub(super) fn check_priority(
+    requested: Option<Priority>,
+    maximum: Priority,
+    lang: Lang,
+) -> Result<(), Response> {
+    if requested.is_some_and(|priority| priority > maximum) {
+        return Err(json_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            &session_core::i18n::t(lang, "priority-error-ceiling"),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod priority_tests {
+    use super::*;
+
+    #[test]
+    fn null_and_lower_priorities_are_allowed_but_higher_priorities_are_refused() {
+        let (_, maximum) = priority_limits_for(&Resolver::empty(), &[], Priority::Medium);
+        assert!(check_priority(None, maximum, Lang::En).is_ok());
+        assert!(check_priority(Some(Priority::Low), maximum, Lang::En).is_ok());
+        assert_eq!(
+            check_priority(Some(Priority::High), maximum, Lang::En)
+                .unwrap_err()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
@@ -144,13 +188,7 @@ pub async fn priority(State(state): State<Arc<RamaState>>, req: Request) -> Resp
         }
     }
     let (_, maximum) = priority_limits(&state, &user);
-    if parsed.priority.is_some_and(|priority| priority > maximum) {
-        return json_error(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            &session_core::i18n::t(lang, "priority-error-ceiling"),
-        );
-    }
+    or_return!(check_priority(parsed.priority, maximum, lang));
     match tokens::set_priority(&state.db, &id, parsed.priority).await {
         Ok(()) => json_ok(StatusCode::OK, parsed),
         Err(err) => {

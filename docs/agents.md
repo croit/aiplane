@@ -136,13 +136,19 @@ CREATE TABLE system_tokens (                 -- bearer credentials for system pr
     created_at   TEXT NOT NULL,
     last_used_at TEXT,
     expires_at   TEXT NOT NULL,
-    revoked_at   TEXT
+    revoked_at   TEXT,
+    priority     TEXT CHECK (priority IN ('low', 'medium', 'high')),
+    tools_enabled INTEGER NOT NULL DEFAULT 1 CHECK (tools_enabled IN (0, 1))
 ) STRICT;
 
 ALTER TABLE gateway_groups ADD COLUMN can_manage_agents INTEGER NOT NULL DEFAULT 0;
 ```
 
-All agent tables are in the one migration `0077_agent_builder.sql`;
+The original agent tables are in migration `0077_agent_builder.sql`;
+`0099_system_tokens.sql` adds the system-token priority, management flag,
+master tool switch and `system_token_tool_prefs`. Preference rows use
+the same capability keys and stored modes as personal tokens and are deleted
+with their system token.
 `crates/aiplane-core/migrations/README.md` explains why migrations run with
 foreign keys off (seven tables cascade from `chat_sessions`).
 
@@ -150,6 +156,10 @@ foreign keys off (seven tables cascade from `chat_sessions`).
   `gwk_`. `require_bearer` routes by prefix, so a user-token lookup can never
   return a principal and the other way round. Token handling, the minter cap
   and the management routes are in [`auth.md`](auth.md#system-principals-and-gws_-tokens).
+  A system token's optional request priority applies to its bearer requests
+  when priority is enabled. An unset override uses the gateway default.
+  New system tokens start with the master tool switch On; personal tokens
+  default to Off. Per-token states narrow the bearer offer.
 - **`can_manage_agents`** works like `is_admin` on a gateway group: a column,
   checked by `Resolver::can_manage_agents(role_ids)`. `is_admin` implies it.
   `GET /api/v0/me` reports it, and the SPA shows the Agents section only
@@ -220,7 +230,7 @@ asks the principal.
 
 | Subsystem | `Principal::User` | `Principal::System` |
 |---|---|---|
-| Tool offer (`AppState::allowed_tools_for_*`) | groups ∩ registry, per-conversation narrowing | `grants[tool]` ∩ registry, plus a run's synthetic tools ([`agent-runs.md`](agent-runs.md#synthetic-tools)). Bearers omit tools that need a chat session or a person. No `enable_tools` bootstrap and no `"*"` |
+| Tool offer (`AppState::allowed_tools_for_*`) | groups ∩ registry, per-conversation narrowing | `grants[tool]` ∩ registry, plus a run's synthetic tools ([`agent-runs.md`](agent-runs.md#synthetic-tools)). Bearers apply the master switch and token states, and omit tools that need a chat session or a person. No `enable_tools` bootstrap and no `"*"` |
 | Skills (`allowed_skills_for`, `read_skill`) | groups plus overlay | `grants[skill]` only |
 | MCP (`McpManager::layer_for_user`) | the user's connected per-user connectors plus global ones | `grants[connector]`, restricted to connectors with scope `global` or `agent`. `user_mcp` is never read |
 | RAG collections | `resource_allowed` | `grants[rag_collection]`. An empty `allowed_groups` does **not** count |

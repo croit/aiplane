@@ -35,6 +35,7 @@ pub mod rag;
 pub mod rag_documents;
 pub mod rag_oauth;
 pub mod skill_grants;
+pub mod system_token_tool_prefs;
 pub mod token_models;
 pub mod token_tool_prefs;
 pub mod tokens;

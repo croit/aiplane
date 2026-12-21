@@ -1226,7 +1226,7 @@ impl AppState {
             return (Vec::new(), Vec::new(), Default::default());
         }
         let Principal::User { id: user_id, roles } = &user.principal else {
-            return self.system_tool_layer(&user.principal).await;
+            return self.system_tool_layer(user).await;
         };
         let mut allowed = self.allowed_tools_for_user(roles, user_id).await;
         let states = match aiplane_core::server::db::token_tool_prefs::states_for_token(
@@ -1258,18 +1258,44 @@ impl AppState {
         self.union_mcp_tool_ids(&mut allowed, &layer, &self.mcp_grant_for(roles));
         allowed.retain(|id| !crate::server::tools::catalog::requires_chat_session(id));
         allowed.retain(|id| id != crate::server::tools::catalog::BOOTSTRAP_TOOL_ID);
+        let (always, auto) = self.partition_api_tools(
+            allowed,
+            &user.principal,
+            &states,
+            |id| {
+                if id.starts_with(crate::server::tools::mcp::MCP_ID_PREFIX) {
+                    0
+                } else {
+                    2
+                }
+            },
+            0,
+        );
+        (always, auto, layer)
+    }
+
+    fn partition_api_tools(
+        &self,
+        allowed: Vec<String>,
+        principal: &Principal,
+        states: &std::collections::HashMap<String, i64>,
+        tool_default: impl Fn(&str) -> i64,
+        skill_default: i64,
+    ) -> (Vec<String>, Vec<String>) {
         let skill_modes = self
-            .allowed_skills_for(roles, user_id)
+            .allowed_skills_for_principal(principal)
             .into_iter()
-            .map(|name| states.get(&format!("skill:{name}")).copied())
+            .map(|name| {
+                aiplane_core::server::db::token_tool_prefs::skill_mode(states, &name, skill_default)
+            })
             .collect::<Vec<_>>();
         let mut always = Vec::new();
         let mut auto = Vec::new();
         for id in allowed {
             let mode = if id == crate::server::tools::catalog::READ_SKILL_ID {
-                if skill_modes.contains(&Some(1)) {
+                if skill_modes.contains(&1) {
                     1
-                } else if skill_modes.contains(&Some(2)) {
+                } else if skill_modes.contains(&2) {
                     2
                 } else {
                     0
@@ -1278,13 +1304,7 @@ impl AppState {
                 states
                     .get(crate::server::tools::catalog::entry_key_for(&id))
                     .copied()
-                    .unwrap_or(
-                        if id.starts_with(crate::server::tools::mcp::MCP_ID_PREFIX) {
-                            0
-                        } else {
-                            2
-                        },
-                    )
+                    .unwrap_or_else(|| tool_default(&id))
             };
             match mode {
                 1 => always.push(id),
@@ -1292,21 +1312,27 @@ impl AppState {
                 _ => {}
             }
         }
-        (always, auto, layer)
+        (always, auto)
     }
 
-    /// [`Self::api_tool_layer`] for a system principal: its granted tools and
-    /// granted connectors' tools, all offered directly. There are no token
-    /// tool prefs to consult (the grants are the whole policy), no
-    /// `enable_tools` bootstrap and nothing that needs a chat session or a person.
     async fn system_tool_layer(
         &self,
-        principal: &Principal,
+        user: &aiplane_core::server::auth::UserCtx,
     ) -> (
         Vec<String>,
         Vec<String>,
         crate::server::tools::mcp::manager::UserMcpLayer,
     ) {
+        use aiplane_core::server::db::system_token_tool_prefs::{DEFAULT_MODE, states_for_token};
+
+        let states = match states_for_token(&self.db, &user.token_id).await {
+            Ok(states) => states,
+            Err(err) => {
+                tracing::warn!(error = %err, token_id = %user.token_id, "loading system token tool permissions failed");
+                return (Vec::new(), Vec::new(), Default::default());
+            }
+        };
+        let principal = &user.principal;
         let layer = self
             .mcp_layer_for(
                 principal,
@@ -1315,7 +1341,9 @@ impl AppState {
             .await;
         let mut allowed = self.granted_tool_ids(principal, &layer).await;
         allowed.retain(|id| crate::server::tools::catalog::system_bearer_tool(id));
-        (allowed, Vec::new(), layer)
+        let (always, auto) =
+            self.partition_api_tools(allowed, principal, &states, |_| DEFAULT_MODE, DEFAULT_MODE);
+        (always, auto, layer)
     }
 
     /// Every tool id `principal` may run, however it was offered: its RBAC

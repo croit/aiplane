@@ -25,6 +25,7 @@ use crate::common::{self, TEST_SECRET};
 use aiplane::rama_server::{RamaState, SessionStore};
 use aiplane_core::server::db::{self, gateway_groups, mcp_catalog, skill_grants, users};
 use aiplane_core::server::principal::{GrantKind, Principal};
+use aiplane_core::server::priority::{BackendPriority, Priority, PriorityMapping};
 use aiplane_core::server::rbac::Resolver;
 use aiplane_core::server::upstreams::{
     self,
@@ -78,6 +79,12 @@ impl Fixture {
     async fn post(&self, cookie: &str, uri: &str, body: Value) -> (StatusCode, Value) {
         self.send(common::post_json(uri, cookie, &body.to_string()))
             .await
+    }
+
+    async fn put(&self, cookie: &str, uri: &str, body: Value) -> (StatusCode, Value) {
+        let mut req = common::post_json(uri, cookie, &body.to_string());
+        *req.method_mut() = Method::PUT;
+        self.send(req).await
     }
 
     async fn get(&self, cookie: &str, uri: &str) -> (StatusCode, Value) {
@@ -303,6 +310,10 @@ async fn fixture() -> Fixture {
 }
 
 async fn fixture_with_usage(metered: bool) -> Fixture {
+    fixture_with_options(metered, false).await
+}
+
+async fn fixture_with_options(metered: bool, priority_enabled: bool) -> Fixture {
     let upstream = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
@@ -353,6 +364,7 @@ async fn fixture_with_usage(metered: bool) -> Fixture {
     let pool = db::open(std::path::Path::new(":memory:")).await.unwrap();
     let mut pools = HashMap::new();
     let mut open = chat_pool(&upstream.uri(), vec![]);
+    open.backend[0].priority = BackendPriority::Custom(PriorityMapping::lower_first());
     open.backend[0].alias = HashMap::from([("fast".to_string(), Some("model-a".to_string()))]);
     pools.insert("pool".to_string(), open);
     pools.insert(
@@ -414,15 +426,12 @@ async fn fixture_with_usage(metered: bool) -> Fixture {
             user_skills.clone(),
             rbac.clone(),
         ));
-    let app = AppState::new(
-        common::test_config(),
-        pool.clone(),
-        registry,
-        Arc::new(tools),
-        rbac,
-    )
-    .with_skills(skills)
-    .with_user_skills(user_skills);
+    let mut config = common::test_config();
+    config.gateway.priority_enabled = priority_enabled;
+    config.gateway.default_priority = Priority::Medium;
+    let app = AppState::new(config, pool.clone(), registry, Arc::new(tools), rbac)
+        .with_skills(skills)
+        .with_user_skills(user_skills);
     let usage = if metered {
         aiplane_core::server::usage::spawn(pool.clone(), 90)
     } else {
@@ -534,6 +543,369 @@ async fn fixture_with_usage(metered: bool) -> Fixture {
         other_manager,
         plain,
     }
+}
+
+#[tokio::test]
+async fn system_token_priority_is_capped_on_write_and_used_on_dispatch() {
+    let fx = fixture_with_options(false, true).await;
+    gateway_groups::set_priority(&fx.state.db, "managers", Some(Priority::Low))
+        .await
+        .unwrap();
+    fx.state.reload_rbac().await;
+    let id = fx.create(&fx.manager, "priority-client").await;
+    assert_eq!(
+        fx.grant(&fx.manager, &id, "model", "model-a").await.0,
+        StatusCode::CREATED
+    );
+    let issue = format!("/api/v0/system-principals/{id}/tokens");
+    let ceiling_error =
+        session_core::i18n::t(session_core::i18n::Lang::En, "priority-error-ceiling");
+    for request in [
+        json!({"name":"batch"}),
+        json!({"name":"batch", "priority":null}),
+        json!({"name":"batch", "priority":"medium"}),
+    ] {
+        let (status, body) = fx.post(&fx.manager, &issue, request).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["error"]["message"], ceiling_error);
+    }
+    let (status, issued) = fx
+        .post(
+            &fx.manager,
+            &issue,
+            json!({"name":"batch", "priority":"low"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{issued}");
+    assert_eq!(issued["token"]["priority"], "low");
+    let token_id = issued["token"]["id"].as_str().unwrap();
+    let bearer = issued["plaintext"].as_str().unwrap();
+    let priority = format!("{issue}/{token_id}/priority");
+    let other = fx.create(&fx.manager, "other-priority-client").await;
+    for (actor, uri) in [
+        (&fx.other_manager, priority.clone()),
+        (
+            &fx.manager,
+            format!("/api/v0/system-principals/{other}/tokens/{token_id}/priority"),
+        ),
+    ] {
+        assert_eq!(
+            fx.put(actor, &uri, json!({"priority":"low"})).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    let mapping = PriorityMapping::lower_first();
+    for value in [json!("high"), Value::Null] {
+        let (status, body) = fx
+            .put(&fx.manager, &priority, json!({"priority": value}))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["error"]["message"], ceiling_error);
+        assert_eq!(fx.chat(bearer).await, StatusCode::OK);
+        assert_eq!(fx.last_upstream_body().await["priority"], mapping.low);
+    }
+    let (status, body) = fx
+        .put(&fx.manager, &priority, json!({"priority":"low"}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(fx.chat(bearer).await, StatusCode::OK);
+    assert_eq!(fx.last_upstream_body().await["priority"], mapping.low);
+    for (value, expected) in [(json!("high"), mapping.high), (Value::Null, mapping.medium)] {
+        let (status, body) = fx
+            .put(&fx.admin, &priority, json!({"priority": value}))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["priority"], value);
+        let (_, detail) = fx
+            .get(&fx.admin, &format!("/api/v0/system-principals/{id}"))
+            .await;
+        assert_eq!(detail["principal"]["tokens"][0]["priority"], value);
+        assert_eq!(fx.chat(bearer).await, StatusCode::OK);
+        assert_eq!(fx.last_upstream_body().await["priority"], expected);
+    }
+    let (status, issued) = fx.post(&fx.admin, &issue, json!({"name":"default"})).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(issued["token"].get("priority"), Some(&Value::Null));
+    let bearer = issued["plaintext"].as_str().unwrap();
+    assert_eq!(fx.chat(bearer).await, StatusCode::OK);
+    assert_eq!(fx.last_upstream_body().await["priority"], mapping.medium);
+}
+
+#[tokio::test]
+async fn new_standalone_and_agent_tokens_offer_granted_tools_by_default() {
+    let fx = fixture().await;
+    for id in [
+        fx.create(&fx.manager, "default-tools-ci").await,
+        fx.create_agent(&fx.manager, "default-tools-agent").await,
+    ] {
+        for (kind, resource) in [("model", "model-a"), ("tool", TIME)] {
+            assert_eq!(
+                fx.grant(&fx.manager, &id, kind, resource).await.0,
+                StatusCode::CREATED
+            );
+        }
+        let (bearer, _) = fx.token(&fx.manager, &id).await;
+        assert_eq!(fx.chat(&bearer).await, StatusCode::OK);
+        assert_eq!(fx.offered_tools().await, [TIME]);
+    }
+}
+
+#[tokio::test]
+async fn inactive_system_tokens_do_not_accept_or_audit_settings_changes() {
+    let fx = fixture().await;
+    let id = fx.create(&fx.manager, "inactive-client").await;
+    let detail = format!("/api/v0/system-principals/{id}");
+    for revoked in [true, false] {
+        let (_, token) = fx.token(&fx.manager, &id).await;
+        let path = format!("{detail}/tokens/{token}");
+        if revoked {
+            assert_eq!(
+                fx.post(&fx.manager, &format!("{path}/revoke"), json!({}))
+                    .await
+                    .0,
+                StatusCode::NO_CONTENT
+            );
+        } else {
+            sqlx::query(
+                "UPDATE system_tokens SET expires_at = '2000-01-01T00:00:00Z' WHERE id = ?",
+            )
+            .bind(&token)
+            .execute(&fx.state.db)
+            .await
+            .unwrap();
+        }
+        let (_, before) = fx.get(&fx.manager, &detail).await;
+        for (setting, body) in [
+            ("priority", json!({"priority":"low"})),
+            ("tools", json!({"tools_enabled":false})),
+        ] {
+            let (status, reply) = fx
+                .put(&fx.manager, &format!("{path}/{setting}"), body)
+                .await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{setting}: {reply}");
+        }
+        let (_, after) = fx.get(&fx.manager, &detail).await;
+        assert_eq!(before["principal"]["audit"], after["principal"]["audit"]);
+    }
+}
+
+#[tokio::test]
+async fn system_token_issuance_reports_malformed_lifetime_separately_from_invalid_priority() {
+    let fx = fixture().await;
+    let id = fx.create(&fx.manager, "ci").await;
+    let path = format!("/api/v0/system-principals/{id}/tokens");
+    for (body, expected) in [
+        (json!({"name":"ci", "ttl_days":"30"}), "ttl_days"),
+        (
+            json!({"name":"ci", "priority":"urgent"}),
+            "low, medium, high or null",
+        ),
+    ] {
+        let (status, error) = fx.post(&fx.manager, &path, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert!(
+            error["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(expected),
+            "{error}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn system_token_tools_disclose_only_granted_auto_tools() {
+    let fx = fixture().await;
+    let id = fx.create(&fx.manager, "auto-client").await;
+    for (kind, resource) in [("model", "model-a"), ("tool", TIME)] {
+        assert_eq!(
+            fx.grant(&fx.manager, &id, kind, resource).await.0,
+            StatusCode::CREATED
+        );
+    }
+    let issue = format!("/api/v0/system-principals/{id}/tokens");
+    let (_, issued) = fx.post(&fx.manager, &issue, json!({"name":"tools"})).await;
+    let bearer = issued["plaintext"].as_str().unwrap();
+    let token_id = issued["token"]["id"].as_str().unwrap();
+    for (kind, resource) in [
+        (GrantKind::Tool, "remember"),
+        (GrantKind::Connector, PER_USER),
+    ] {
+        aiplane_agents::db::system_principals::add_grant(
+            &fx.state.db,
+            &id,
+            kind,
+            resource,
+            "admin",
+        )
+        .await
+        .unwrap();
+    }
+    let tools_path = format!("{issue}/{token_id}/tools");
+    let (status, initial) = fx.get(&fx.manager, &tools_path).await;
+    assert_eq!(status, StatusCode::OK, "{initial}");
+    assert_eq!(initial["ok"], true);
+    assert_eq!(initial["tools_enabled"], true);
+    assert_eq!(initial["tool_states"], json!({TIME:"on"}));
+    let capabilities = initial["capabilities"].as_array().expect("tool metadata");
+    assert_eq!(capabilities.len(), 1);
+    assert_eq!(capabilities[0]["key"], TIME);
+    assert_eq!(capabilities[0]["title"], "Current date & time");
+    assert!(
+        capabilities[0]["description"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty())
+    );
+    assert_eq!(capabilities[0]["kind"], "tool");
+    assert_eq!(capabilities[0]["group"], "utility");
+    assert_eq!(
+        fx.get(&fx.other_manager, &tools_path).await.0,
+        StatusCode::NOT_FOUND
+    );
+    for key in ["company_echo", "remember", "mcp__privdrive"] {
+        let requested = json!({"tools_enabled":true, "tool_states":{key:"on"}});
+        assert_eq!(
+            fx.put(&fx.manager, &tools_path, requested).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    for (enabled, states, expected) in [
+        (true, json!({}), vec![TIME]),
+        (true, json!({TIME:"off"}), vec![]),
+        (false, json!({TIME:"auto"}), vec![]),
+    ] {
+        let (status, saved) = fx
+            .put(
+                &fx.manager,
+                &tools_path,
+                json!({
+                    "tools_enabled": enabled, "tool_states": states,
+                }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert_eq!(
+            saved,
+            json!({"ok":true, "tools_enabled":enabled, "tool_states":states})
+        );
+        assert_eq!(fx.chat(bearer).await, StatusCode::OK);
+        assert_eq!(fx.offered_tools().await, expected);
+    }
+    let (_, saved) = fx.get(&fx.manager, &tools_path).await;
+    assert_eq!(saved["tools_enabled"], false);
+    assert_eq!(saved["tool_states"], json!({TIME:"auto"}));
+    assert_eq!(saved["capabilities"], initial["capabilities"]);
+    assert_eq!(
+        fx.put(
+            &fx.manager,
+            &tools_path,
+            json!({
+                "tools_enabled":true, "tool_states":{TIME:"auto"},
+            })
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "choices":[{"message":{"role":"assistant", "tool_calls":[{
+                "id":"search", "type":"function", "function":{
+                    "name":"search_gateway_tools", "arguments":r#"{"query":"get_current_timestamp"}"#,
+                },
+            }]}, "finish_reason":"tool_calls"}],
+        })))
+        .with_priority(1)
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&fx.upstream)
+        .await;
+    let before = fx.upstream.received_requests().await.unwrap().len();
+    assert_eq!(fx.chat(bearer).await, StatusCode::OK);
+    let calls = fx.upstream.received_requests().await.unwrap();
+    assert_eq!(calls.len(), before + 2);
+    let initial: Value = serde_json::from_slice(&calls[before].body).unwrap();
+    assert_eq!(initial["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        initial["tools"][0]["function"]["name"],
+        "search_gateway_tools"
+    );
+    assert_eq!(fx.offered_tools().await, ["search_gateway_tools", TIME]);
+    let round = fx.last_upstream_body().await;
+    let result = round["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "tool")
+        .unwrap();
+    let result: Value = serde_json::from_str(result["content"].as_str().unwrap()).unwrap();
+    assert_eq!(result["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(result["tools"][0]["name"], TIME);
+}
+
+#[tokio::test]
+async fn agent_token_tool_settings_require_write_and_use_skill_and_connector_keys() {
+    let fx = fixture().await;
+    let id = fx.create_agent(&fx.manager, "token-agent").await;
+    for (kind, resource) in [
+        ("model", "model-a"),
+        ("tool", "read_skill"),
+        ("skill", "brand"),
+        ("connector", GLOBAL),
+    ] {
+        assert_eq!(
+            fx.grant(&fx.manager, &id, kind, resource).await.0,
+            StatusCode::CREATED
+        );
+    }
+    let (bearer, token_id) = fx.token(&fx.manager, &id).await;
+    let path = format!("/api/v0/system-principals/{id}/tokens/{token_id}/tools");
+    let (status, initial) = fx.get(&fx.manager, &path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        initial["tool_states"],
+        json!({"mcp__globaltools":"on", "skill:brand":"on"})
+    );
+    let rows = initial["capabilities"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["key"], "mcp__globaltools");
+    assert_eq!(rows[0]["group"], "integrations");
+    assert_eq!(rows[1]["key"], "brand");
+    assert_eq!(rows[1]["kind"], "skill");
+    assert_eq!(rows[1]["title"], "Brand");
+    assert_eq!(fx.chat(&bearer).await, StatusCode::OK);
+    assert_eq!(
+        fx.offered_tools().await,
+        ["mcp__globaltools__shared_lookup", "read_skill"]
+    );
+    for (access, status) in [("read", StatusCode::FORBIDDEN), ("write", StatusCode::OK)] {
+        let (shared, reply) = fx
+            .post(
+                &fx.manager,
+                &format!("/api/v0/agents/{id}/shares"),
+                json!({"subject_kind":"user", "subject_id":"other-manager", "access":access}),
+            )
+            .await;
+        assert!(shared.is_success(), "{reply}");
+        assert_eq!(fx.get(&fx.other_manager, &path).await.0, status);
+        assert_eq!(
+            fx.put(
+                &fx.other_manager,
+                &path,
+                json!({
+                    "tools_enabled":true,
+                    "tool_states":{"mcp__globaltools":"off", "skill:brand":"auto"},
+                })
+            )
+            .await
+            .0,
+            status
+        );
+    }
+    assert_eq!(fx.chat(&bearer).await, StatusCode::OK);
+    assert_eq!(fx.offered_tools().await, ["search_gateway_tools"]);
 }
 
 fn person_principal(id: &str) -> Principal {
@@ -941,6 +1313,9 @@ async fn every_route_needs_a_session() {
         (Method::POST, "/api/v0/system-principals/p/grants/revoke"),
         (Method::POST, "/api/v0/system-principals/p/tokens"),
         (Method::POST, "/api/v0/system-principals/p/tokens/t/revoke"),
+        (Method::PUT, "/api/v0/system-principals/p/tokens/t/priority"),
+        (Method::GET, "/api/v0/system-principals/p/tokens/t/tools"),
+        (Method::PUT, "/api/v0/system-principals/p/tokens/t/tools"),
     ];
     for (verb, uri) in routes {
         let (status, _) = fx.send(common::req(verb.clone(), uri)).await;

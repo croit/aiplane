@@ -143,9 +143,12 @@ integration, and every agent. Design: [`agents.md`](agents.md#principals).
   `gwk_` only in `tokens`. A forged prefix swap never authenticates.
 - **What it resolves to.** `UserCtx.principal = Principal::System` with the
   grants loaded once per request. Agent principals also apply a minter cap.
-  `tools_enabled` is always on, but the bearer never gets person tools,
+  The token's `tools_enabled` master switch defaults to On for system
+  tokens and Off for personal tokens. A system bearer never gets person tools,
   tools that require a chat session, or per-user connectors. Models come
-  from the principal's `model` grants.
+  from the principal's `model` grants. When [request priority](request-priority.md)
+  is enabled, the bearer uses its token's saved priority or, if unset,
+  the gateway default.
 - **Default deny.** A new principal has no rights at all, not even a model:
   until one is granted, `/v1/chat/completions` answers 404 for every model. See
   [`tools-rbac.md`](tools-rbac.md#system-principals) for what each grant kind
@@ -158,8 +161,8 @@ integration, and every agent. Design: [`agents.md`](agents.md#principals).
   the same. Rate limits apply the subject's own and global rules — never a
   default group's.
 - **Audit.** Every management change (created, disabled, grant added/removed,
-  token issued/revoked) is a row in `agent_audit` with the acting user, written
-  in the same transaction as the change. Every tool call inside an agent run
+  token issued/revoked, token priority or tool settings updated) is a row in `agent_audit` with
+  the acting user, written in the same transaction as the change. Every tool call inside an agent run
   is a row there too (`kind = 'tool_call'`, no acting user, the run's call
   chain in `chain`; see [`agent-runs.md`](agent-runs.md#the-call-chain)).
   `GET /api/v0/system-principals/{id}` returns the trail, `chain` included.
@@ -179,13 +182,18 @@ leaves it unchanged. `GET /api/v0/me` reports the resolved permissions.
 | POST | `/api/v0/system-principals/{id}/disable` | Disable and revoke every token |
 | POST | `/api/v0/system-principals/{id}/grants` | Grant `{kind, ref}` — 400 for tools a standalone bearer cannot use; 403 `grant_exceeds_manager` when you don't hold the resource |
 | POST | `/api/v0/system-principals/{id}/grants/revoke` | Remove `{kind, ref}` — anyone who may change the principal may narrow it |
-| POST | `/api/v0/system-principals/{id}/tokens` | Issue `{name, ttl_days?}` — 403 `token_exceeds_manager` unless you hold every grant; the plaintext is in this response only |
+| POST | `/api/v0/system-principals/{id}/tokens` | Issue `{name, ttl_days?, priority?}` — 403 `token_exceeds_manager` unless you hold every grant; the plaintext is in this response only |
 | POST | `/api/v0/system-principals/{id}/tokens/{token_id}/revoke` | Revoke one token |
+| PUT | `/api/v0/system-principals/{id}/tokens/{token_id}/priority` | Save and return `{priority}`; values are `low`, `medium`, `high`, or `null` for the gateway default |
+| GET | `/api/v0/system-principals/{id}/tokens/{token_id}/tools` | Read `{ok, tools_enabled, tool_states}`; requires the same access as PUT |
+| PUT | `/api/v0/system-principals/{id}/tokens/{token_id}/tools` | Replace `{tools_enabled, tool_states}` and return `{ok, tools_enabled, tool_states}` |
 
 An agent's principal (created by `POST /api/v0/agents`, see
 [`agents.md`](agents.md#agent-definition)) is reachable here too. For one of
 those, the caller also needs a share on the agent: `read` for `GET`, `write`
-for every change. Without one it answers 404 and is left out of the list.
+for every change and for reading a token's tool settings. Without a readable
+share the agent answers 404 and is left out of the list. A read-only share
+gets 403 on a request that needs write access.
 Admins need no share: they hold `write` on every agent, and reach another
 user's agent from the agent list's *All users* switch
 ([`agents.md`](agents.md#who-sees-an-agent)).
@@ -208,6 +216,21 @@ they hold every grant the principal has, checked the same way as a new grant
 token also requires holding the full recorded pool scope of every model grant.
 Otherwise `403
 token_exceeds_manager` names the first missing grant. Admins are not capped.
+
+**Priority at issue and update.** An omitted or `null` value for the optional
+`priority` field requests the gateway default. If the requested priority,
+including that default, exceeds a non-admin manager's inherited request
+priority, the server returns `403` and does not issue or change the token.
+The manager must choose an explicit priority within their ceiling in that
+case. Administrators may choose any priority or use the default. Token views
+return the stored override, including `null` when unset.
+
+**Tool settings.** The `tool_states` map uses the same keys and `off`, `on`
+and `auto` values as personal tokens. A PUT replaces the explicit choices;
+omitting a key resets it to On. GET includes eligible granted keys with
+their saved or default state, even while the master switch is Off. With the
+switch On, On tools are offered immediately and Auto tools are offered through
+`search_gateway_tools`. Per-token settings only narrow what the bearer can use.
 
 **Standalone tokens use the principal's current grants.** They keep working
 when their minter loses permissions or is deleted. Grant changes take

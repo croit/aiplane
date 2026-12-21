@@ -62,5 +62,6 @@ system-token-error-either-permission = Bitten Sie einen Administrator, die Agent
 system-token-error-not-managed = Es gibt keine eigenständige Systemidentität, die Sie verwalten. Nur ihr Ersteller oder ein Administrator kann sie sehen oder ändern.
 system-token-error-chat-tool = Dieses Werkzeug ist nur im Chat verfügbar und kann keiner eigenständigen Systemidentität gewährt werden.
 system-token-error-person-tool = Dieses Werkzeug benötigt eine angemeldete Person und kann keiner eigenständigen Systemidentität gewährt werden.
+system-token-error-tool-settings = Ungültige Werkzeugeinstellungen. Geben Sie den Werkzeugschalter an und verwenden Sie off, on oder auto für gewährte Funktionen.
 groups-field-use-agent-environment = Agenten-Umgebung
 groups-field-use-agent-environment-help = Mitglieder können die persistente Umgebung ihrer persönlichen Agenten aktivieren und nutzen. Administratoren besitzen diese Berechtigung bereits. Sie gewährt keine Agentenverwaltung und keinen Werkzeugzugriff.
