@@ -7,7 +7,7 @@ import { join } from 'node:path';
 const ROOT = new URL('../..', import.meta.url).pathname;
 const read = (rel: string): string => readFileSync(join(ROOT, rel), 'utf8');
 
-// svelte-check in TS 7 (`--tsgo`) mode cannot follow package.json `imports`
+// svelte-check in TS 7 mode cannot follow package.json `imports`
 // to a `.svelte` file, so tsconfig repeats each entry in `paths`. An entry
 // missing there still type-checks, with every component behind it as `any`.
 test('every subpath import is mirrored in the tsconfig paths', () => {

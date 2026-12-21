@@ -38,9 +38,9 @@
 # readable in review.
 
 # Official client-only Docker CLI (static, multi-arch) for the compose path.
-FROM docker:cli@sha256:5e6baf67325a79f64ed3bed6863954d5e05d0f3d4e57cbdb14809346814bbfdb AS dockercli
+FROM docker:cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439 AS dockercli
 
-FROM debian:trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 # `podman` is the REMOTE client for the host-podman path; the `docker` CLI
 # (copied below) drives the host Docker socket for the compose path. Both are

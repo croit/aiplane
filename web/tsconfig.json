@@ -5,8 +5,8 @@
 		"sourceMap": true,
 		"strict": true,
 		// Mirrors package.json's `#lib/*` import for svelte-check: in TS 7
-		// (`--tsgo`) mode it cannot resolve a `.svelte` file behind a package
-		// `imports` entry and types every component imported that way as `any`.
+		// mode it cannot resolve a `.svelte` file behind a package `imports`
+		// entry and types every component imported that way as `any`.
 		"paths": {
 			"#lib/*": ["./src/lib/*"]
 		}
@@ -14,5 +14,8 @@
 	"include": [
 		"src",
 		"vite.config.ts"
-	]
+	],
+	// TypeScript 7 checks `.svelte` files through this mapper. Scoped to our
+	// own sources so dependencies are typed from their published declarations.
+	"contentMappers": [{ "package": "@sveltejs/ts-content-mapper", "include": ["src/**/*"] }]
 }

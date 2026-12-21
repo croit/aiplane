@@ -52,7 +52,7 @@
 # resolves the right architecture. Dependabot's docker ecosystem bumps the
 # digest while keeping the tag readable; do not drop the tag, it is what makes
 # the pin reviewable.
-FROM debian:trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad AS runtime
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
 
 # Fonts are for the `typst_<template>` tools, which compile typst IN THIS
 # container (server/typst.rs) — unlike `render_typst`, which runs in the

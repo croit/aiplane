@@ -10,31 +10,31 @@
 		"build:embed": "vite build -c vite.embed.config.ts",
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",
-		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --tsgo && tsc -p embed/tsconfig.json"
+		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && tsc -p embed/tsconfig.json"
 	},
 	"devDependencies": {
 		"@sveltejs/adapter-static": "^4.0.1",
-		"@sveltejs/kit": "^3.4.0",
-		"@sveltejs/vite-plugin-svelte": "^7.3.2",
+		"@sveltejs/kit": "^3.5.3",
+		"@sveltejs/ts-content-mapper": "^0.2.1",
+		"@sveltejs/vite-plugin-svelte": "^7.3.3",
 		"@tailwindcss/typography": "^0.5.20",
 		"@tailwindcss/vite": "^4.3.5",
-		"@types/node": "^26.6.6",
-		"@typescript/native": "npm:typescript@^7.0.2",
-		"daisyui": "^5.8.2",
-		"svelte": "^5.59.1",
-		"svelte-check": "^4.7.8",
-		"tailwindcss": "^4.1.0",
-		"typescript": "^6.0.3",
-		"vite": "^8.3.8",
-		"deepmerge": "file:./vendor/deepmerge-4.3.2-aiplane.1.tgz"
+		"@types/node": "^26.6.12",
+		"daisyui": "^5.8.3",
+		"deepmerge": "file:./vendor/deepmerge-4.3.2-aiplane.1.tgz",
+		"svelte": "^5.63.0",
+		"svelte-check": "^4.8.1",
+		"tailwindcss": "^4.3.5",
+		"typescript": "^7.1.2",
+		"vite": "^8.4.5"
 	},
 	"dependencies": {
-		"@zumer/snapdom": "^3.8.3",
-		"dompurify": "^3.5.0",
-		"marked": "^18.3.0"
+		"@zumer/snapdom": "^3.11.0",
+		"dompurify": "^3.5.2",
+		"marked": "^18.4.2"
 	},
 	"overrides": {
-		"postcss-selector-parser": "7.1.6",
+		"postcss-selector-parser": "7.2.1",
 		"deepmerge": "$deepmerge"
 	},
 	"imports": {
