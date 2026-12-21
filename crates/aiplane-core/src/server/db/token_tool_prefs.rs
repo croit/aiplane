@@ -20,9 +20,26 @@
 use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
-use sqlx::Row;
+use sqlx::{Row, SqliteConnection, SqliteExecutor};
 
 use super::{DbError, Pool};
+
+const PERSONAL_TABLE: &str = "token_tool_prefs";
+
+pub fn mode_name(mode: i64) -> &'static str {
+    match mode {
+        1 => "on",
+        2 => "auto",
+        _ => "off",
+    }
+}
+
+pub fn skill_mode(states: &HashMap<String, i64>, name: &str, default: i64) -> i64 {
+    states
+        .get(&format!("skill:{name}"))
+        .copied()
+        .unwrap_or(default)
+}
 
 /// Set the on/off state for one tool key on one token. Idempotent upsert
 /// — re-saving the same state just bumps `updated_at`.
@@ -64,10 +81,20 @@ pub async fn states_for_token(
     pool: &Pool,
     token_id: &str,
 ) -> Result<HashMap<String, i64>, DbError> {
-    let rows = sqlx::query("SELECT tool_key, enabled FROM token_tool_prefs WHERE token_id = ?")
-        .bind(token_id)
-        .fetch_all(pool)
-        .await?;
+    states_for_token_in_table(pool, PERSONAL_TABLE, token_id).await
+}
+
+pub(super) async fn states_for_token_in_table<'e>(
+    db: impl SqliteExecutor<'e>,
+    table: &str,
+    token_id: &str,
+) -> Result<HashMap<String, i64>, DbError> {
+    let rows = sqlx::query(&format!(
+        "SELECT tool_key, enabled FROM {table} WHERE token_id = ?"
+    ))
+    .bind(token_id)
+    .fetch_all(db)
+    .await?;
     rows.into_iter()
         .map(|row| {
             Ok((
@@ -85,23 +112,34 @@ pub async fn replace(
     states: &HashMap<String, i64>,
 ) -> Result<(), DbError> {
     let mut tx = pool.begin().await?;
-    sqlx::query("DELETE FROM token_tool_prefs WHERE token_id = ?")
+    replace_in_table(&mut tx, PERSONAL_TABLE, token_id, states).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub(super) async fn replace_in_table(
+    conn: &mut SqliteConnection,
+    table: &str,
+    token_id: &str,
+    states: &HashMap<String, i64>,
+) -> Result<(), DbError> {
+    sqlx::query(&format!("DELETE FROM {table} WHERE token_id = ?"))
         .bind(token_id)
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?;
     let now = Timestamp::now().to_string();
+    let insert = format!(
+        "INSERT INTO {table} (token_id, tool_key, enabled, updated_at) VALUES (?, ?, ?, ?)"
+    );
     for (key, enabled) in states {
-        sqlx::query(
-            "INSERT INTO token_tool_prefs (token_id, tool_key, enabled, updated_at) VALUES (?, ?, ?, ?)",
-        )
-        .bind(token_id)
-        .bind(key)
-        .bind(enabled)
-        .bind(&now)
-        .execute(&mut *tx)
-        .await?;
+        sqlx::query(&insert)
+            .bind(token_id)
+            .bind(key)
+            .bind(enabled)
+            .bind(&now)
+            .execute(&mut *conn)
+            .await?;
     }
-    tx.commit().await?;
     Ok(())
 }
 
@@ -126,6 +164,14 @@ mod tests {
     use super::*;
     use crate::server::db::{open, tokens, users};
     use std::path::Path;
+
+    #[test]
+    fn skill_modes_use_the_callers_default_only_for_missing_keys() {
+        let states = HashMap::from([("skill:first".into(), 2), ("skill:second".into(), 0)]);
+        assert_eq!(mode_name(skill_mode(&states, "first", 1)), "auto");
+        assert_eq!(mode_name(skill_mode(&states, "second", 1)), "off");
+        assert_eq!(mode_name(skill_mode(&states, "third", 1)), "on");
+    }
 
     /// A pool with a couple of real token rows — the `token_tool_prefs`
     /// FK requires a parent token, so prefs tests seed them first.

@@ -8,7 +8,7 @@
 //! a tool by its catalog copy, a connector, skill or knowledge base by what
 //! its admin wrote on it, and nothing in its place when that is empty.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use session_core::i18n::{Lang, t};
 
@@ -263,9 +263,41 @@ pub fn valid_keys(entries: &[ToolEntry]) -> HashSet<String> {
     entries.iter().map(|e| e.key.clone()).collect()
 }
 
+pub fn validate_token_states(
+    allowed: &HashSet<String>,
+    requested: &BTreeMap<String, String>,
+) -> Result<HashMap<String, i64>, String> {
+    let mut states = HashMap::new();
+    for (key, mode) in requested {
+        if !allowed.contains(key) {
+            return Err(format!("unknown capability key `{key}`"));
+        }
+        let mode = match mode.as_str() {
+            "off" => 0,
+            "on" => 1,
+            "auto" => 2,
+            _ => return Err(format!("invalid capability state `{mode}`")),
+        };
+        states.insert(key.clone(), mode);
+    }
+    Ok(states)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn token_states_accept_only_known_keys_and_modes() {
+        let allowed = HashSet::from(["example".into()]);
+        let requested = |key: &str, mode: &str| BTreeMap::from([(key.into(), mode.into())]);
+        assert_eq!(
+            validate_token_states(&allowed, &requested("example", "auto")).unwrap()["example"],
+            2
+        );
+        assert!(validate_token_states(&allowed, &requested("missing", "on")).is_err());
+        assert!(validate_token_states(&allowed, &requested("example", "unknown")).is_err());
+    }
 
     fn resource_entry(key: &str) -> ToolEntry {
         ToolEntry {

@@ -64,6 +64,7 @@ pub async fn groups_list(State(state): State<Arc<RamaState>>, req: Request) -> R
             is_default: g.is_default,
             can_manage_agents: g.can_manage_agents,
             can_manage_personal_agents: g.can_manage_personal_agents,
+            can_manage_system_tokens: g.can_manage_system_tokens,
             can_use_agent_environment: g.can_use_agent_environment,
             oidc_values,
             tools,
@@ -151,6 +152,7 @@ pub struct GroupView {
     pub is_default: bool,
     pub can_manage_agents: bool,
     pub can_manage_personal_agents: bool,
+    pub can_manage_system_tokens: bool,
     pub can_use_agent_environment: bool,
     /// The OIDC group claim values mapped to this group.
     pub oidc_values: Vec<String>,
@@ -200,6 +202,9 @@ pub struct GroupSaveBody {
     pub can_manage_agents: Option<bool>,
     #[serde(default)]
     pub can_manage_personal_agents: Option<bool>,
+    /// Omit to keep the group's current setting.
+    #[serde(default)]
+    pub can_manage_system_tokens: Option<bool>,
     #[serde(default)]
     pub can_use_agent_environment: Option<bool>,
     #[serde(default)]
@@ -246,6 +251,12 @@ pub async fn groups_save(State(state): State<Arc<RamaState>>, req: Request) -> R
     if let Some(enabled) = parsed.can_manage_personal_agents
         && let Err(err) =
             db::gateway_groups::set_can_manage_personal_agents(&state.db, &name, enabled).await
+    {
+        return internal(err);
+    }
+    if let Some(enabled) = parsed.can_manage_system_tokens
+        && let Err(err) =
+            db::gateway_groups::set_can_manage_system_tokens(&state.db, &name, enabled).await
     {
         return internal(err);
     }

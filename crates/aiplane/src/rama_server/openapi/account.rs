@@ -24,7 +24,7 @@ pub(super) fn operations() -> Vec<Op> {
             .errors(&[404]),
         put("/api/v0/tokens/{id}/tools", Access::Session)
             .body(json::<shared::api::UpdateTokenToolsRequest>())
-            .ok(json::<api::TokenToolsSaved>())
+            .ok(json::<shared::api::TokenToolsSaved>())
             .errors(&[400, 404]),
         put("/api/v0/tokens/{id}/priority", Access::Session)
             .body(json::<json_tokens::TokenPriorityRequest>())

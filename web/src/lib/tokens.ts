@@ -3,6 +3,10 @@ import type { TokenModel } from './token-models';
 import type { UsageLimit } from './usage-types';
 import type { Priority } from './priority';
 
+export function tokenCapabilityKey(capability: Pick<ChatCapability, 'kind' | 'key'>): string {
+	return capability.kind === 'skill' ? `skill:${capability.key}` : capability.key;
+}
+
 export interface TokenQuota {
 	id: string;
 	model: string | null;

@@ -25,6 +25,7 @@ struct GroupDef {
     is_default: bool,
     can_manage_agents: bool,
     can_manage_personal_agents: bool,
+    can_manage_system_tokens: bool,
     can_use_agent_environment: bool,
     tools: Vec<String>,
     /// Only populated on the config/test build path; the DB reload path leaves
@@ -125,6 +126,7 @@ impl Resolver {
                     is_default,
                     can_manage_agents: false,
                     can_manage_personal_agents: false,
+                    can_manage_system_tokens: false,
                     can_use_agent_environment: false,
                     tools: role.tools,
                     skills: role.skills,
@@ -327,8 +329,8 @@ impl Resolver {
             .any(|g| role_ids.iter().any(|r| r == g))
     }
 
-    /// True if any of the given groups may create and configure system
-    /// principals. `is_admin` implies it.
+    /// True if any of the given groups may create and configure agents and
+    /// their principals. `is_admin` implies it.
     pub fn can_manage_agents(&self, role_ids: &[String]) -> bool {
         let Ok(snap) = self.inner.read() else {
             return false;
@@ -348,6 +350,18 @@ impl Resolver {
             snap.groups
                 .get(id)
                 .is_some_and(|g| g.is_admin || g.can_manage_personal_agents)
+        })
+    }
+
+    /// True if any group permits managing standalone system tokens. Admins also hold it.
+    pub fn can_manage_system_tokens(&self, role_ids: &[String]) -> bool {
+        let Ok(snap) = self.inner.read() else {
+            return false;
+        };
+        role_ids.iter().any(|id| {
+            snap.groups
+                .get(id)
+                .is_some_and(|g| g.is_admin || g.can_manage_system_tokens)
         })
     }
 
@@ -572,6 +586,7 @@ fn build_snapshot(snap: &GroupSnapshot, bootstrap: &[String]) -> Snapshot {
                 is_default: g.is_default,
                 can_manage_agents: g.can_manage_agents,
                 can_manage_personal_agents: g.can_manage_personal_agents,
+                can_manage_system_tokens: g.can_manage_system_tokens,
                 can_use_agent_environment: g.can_use_agent_environment,
                 tools: Vec::new(),
                 skills: Vec::new(),
@@ -641,6 +656,7 @@ fn apply_bootstrap(snapshot: &mut Snapshot, bootstrap: &[String]) {
             is_default: false,
             can_manage_agents: true,
             can_manage_personal_agents: true,
+            can_manage_system_tokens: false,
             can_use_agent_environment: true,
             tools: vec!["*".to_string()],
             skills: vec!["*".to_string()],
@@ -748,6 +764,7 @@ mod tests {
                 is_default: false,
                 can_manage_agents: true,
                 can_manage_personal_agents: false,
+                can_manage_system_tokens: false,
                 can_use_agent_environment: false,
             }],
             mappings: vec![("claim".into(), "members".into())],
@@ -1229,6 +1246,7 @@ mod tests {
                 is_default: false,
                 can_manage_agents: false,
                 can_manage_personal_agents: false,
+                can_manage_system_tokens: false,
                 can_use_agent_environment: false,
             }],
             mappings: vec![("g-dev".into(), "developers".into())],
@@ -1263,6 +1281,7 @@ mod tests {
                         is_default,
                         can_manage_agents,
                         can_manage_personal_agents: false,
+                        can_manage_system_tokens: false,
                         can_use_agent_environment: false,
                     },
                 )
@@ -1351,6 +1370,64 @@ mod tests {
         r.reload(groups::load_snapshot(&pool).await.unwrap());
         assert!(r.can_manage_personal_agents(&r.role_ids_for(&[])));
         assert!(!r.can_manage_agents(&r.role_ids_for(&[])));
+    }
+
+    #[tokio::test]
+    async fn system_token_management_resolves_group_default_admin_and_revocation() {
+        use crate::server::db::gateway_groups as groups;
+        let pool = crate::server::db::open(std::path::Path::new(":memory:"))
+            .await
+            .unwrap();
+        for (name, admin, default) in [
+            ("integrations", false, false),
+            ("agents", false, false),
+            ("admins", true, false),
+            ("everyone", false, true),
+        ] {
+            groups::upsert_group(&pool, name, "", admin, default)
+                .await
+                .unwrap();
+            groups::set_mappings_for_group(&pool, name, &[format!("claim-{name}")])
+                .await
+                .unwrap();
+        }
+        groups::set_can_manage_agents(&pool, "agents", true)
+            .await
+            .unwrap();
+        groups::set_can_manage_system_tokens(&pool, "integrations", true)
+            .await
+            .unwrap();
+        let resolver = Resolver::from_snapshot(
+            groups::load_snapshot(&pool).await.unwrap(),
+            vec!["break-glass".into()],
+        );
+        let roles = resolver.role_ids_for(&["claim-integrations".into()]);
+        assert!(resolver.can_manage_system_tokens(&roles));
+        assert!(!resolver.can_manage_agents(&roles));
+        assert!(!resolver.can_manage_personal_agents(&roles));
+        assert!(
+            !resolver.can_manage_system_tokens(&resolver.role_ids_for(&["claim-agents".into()]))
+        );
+        assert!(
+            resolver.can_manage_system_tokens(&resolver.role_ids_for(&["claim-admins".into()]))
+        );
+        assert!(resolver.can_manage_system_tokens(&resolver.role_ids_for(&["break-glass".into()])));
+        assert!(!resolver.can_manage_system_tokens(&resolver.role_ids_for(&[])));
+        groups::set_can_manage_system_tokens(&pool, "integrations", false)
+            .await
+            .unwrap();
+        assert!(
+            !groups::set_can_manage_system_tokens(&pool, "missing", true)
+                .await
+                .unwrap()
+        );
+        resolver.reload(groups::load_snapshot(&pool).await.unwrap());
+        assert!(!resolver.can_manage_system_tokens(&roles));
+        groups::set_can_manage_system_tokens(&pool, "everyone", true)
+            .await
+            .unwrap();
+        resolver.reload(groups::load_snapshot(&pool).await.unwrap());
+        assert!(resolver.can_manage_system_tokens(&resolver.role_ids_for(&[])));
     }
 
     #[tokio::test]

@@ -6,7 +6,7 @@
 //!
 //! One rule, used twice: a manager may grant only what they hold
 //! (`aiplane-api`'s `json_principals`, at grant and token-issue time), and a
-//! token a non-admin manager minted carries only what that manager holds at
+//! token for an agent principal that a non-admin manager minted carries only what that manager holds at
 //! authentication time ([`capped_to_minter`], from `require_bearer`). It is
 //! the same rule that decides the person's own access to each resource.
 

@@ -322,6 +322,14 @@ async fn served_on(llm: &MockServer, publish: Value) -> A2a {
         .with(AskFirst::new(Echo, hour))
         .with(CheckCode::new(CODE, hour));
     let mut fx = agents::fixture_with(Some(&llm.uri()), tools, &[TIME, CHECK_CODE, ECHO]).await;
+    aiplane_core::server::db::gateway_groups::set_can_manage_system_tokens(
+        &fx.state.db,
+        "managers",
+        true,
+    )
+    .await
+    .unwrap();
+    fx.state.reload_rbac().await;
     fx.state = fx
         .state
         .clone()
@@ -527,11 +535,8 @@ async fn granting_a2a_caller_needs_a_write_share_on_the_agent() {
     );
 }
 
-/// The token's minter keeps a `write` share but loses the agent-management
-/// permission: the share no longer counts, so the token no longer carries
-/// the `a2a_caller` grant and nothing runs.
 #[tokio::test]
-async fn a_caller_whose_minter_lost_the_permission_is_refused_despite_the_share() {
+async fn a_standalone_a2a_caller_keeps_its_grant_when_its_minter_loses_agent_management() {
     let llm = upstream(vec![text(ANSWER)]).await;
     let a = served(&llm).await;
     aiplane_core::server::db::gateway_groups::set_can_manage_agents(
@@ -544,12 +549,8 @@ async fn a_caller_whose_minter_lost_the_permission_is_refused_despite_the_share(
     a.fx.state.reload_rbac().await;
 
     let r = a.send("hello").await;
-    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
-    assert_eq!(r.reason(), "PERMISSION_DENIED");
-    assert!(
-        sent(&llm).await.is_empty(),
-        "no refused call reached a model"
-    );
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(answer_of(r.task()), ANSWER);
 }
 
 #[tokio::test]

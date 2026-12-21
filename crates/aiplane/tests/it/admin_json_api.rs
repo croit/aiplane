@@ -3706,11 +3706,16 @@ async fn priority_errors_use_the_selected_ui_language_over_browser_language() {
 async fn groups_save_sets_clears_and_preserves_independent_agent_management() {
     let (state, cookie) = setup().await;
     let app = common::app((*state).clone());
-    for (extra, expected) in [
-        ("", false),
-        (r#","can_manage_personal_agents":true"#, true),
-        ("", true),
-        (r#","can_manage_personal_agents":false"#, false),
+    for (extra, personal, system) in [
+        ("", false, false),
+        (
+            r#","can_manage_personal_agents":true,"can_manage_system_tokens":true"#,
+            true,
+            true,
+        ),
+        ("", true, true),
+        (r#","can_manage_system_tokens":false"#, true, false),
+        (r#","can_manage_personal_agents":false"#, false, false),
     ] {
         let saved = app
             .serve(req(
@@ -3735,9 +3740,16 @@ async fn groups_save_sets_clears_and_preserves_independent_agent_management() {
             .iter()
             .find(|g| g["name"] == "agent-users")
             .unwrap();
-        assert_eq!(group["can_manage_personal_agents"], expected);
+        assert_eq!(group["can_manage_personal_agents"], personal);
+        assert_eq!(group["can_manage_system_tokens"], system);
         assert_eq!(group["can_manage_agents"], false);
     }
+    let response = app
+        .serve(req(Method::GET, "/api/v0/me", &cookie, None))
+        .await
+        .unwrap();
+    let me: serde_json::Value = serde_json::from_str(&body(response).await).unwrap();
+    assert_eq!(me["can_manage_system_tokens"], true);
 }
 
 #[tokio::test]

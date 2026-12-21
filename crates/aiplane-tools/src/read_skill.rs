@@ -161,13 +161,24 @@ impl Tool for ReadSkill {
             // alive for the borrows below.
             let mut allowed = self.allowed_for(&ctx);
             if let Some(token_id) = &ctx.token_id {
-                let states =
-                    aiplane_core::server::db::token_tool_prefs::states_for_token(&ctx.db, token_id)
-                        .await
-                        .map_err(|err| {
-                            ToolError::Failed(format!("reading token skill permissions: {err}"))
-                        })?;
-                allowed.retain(|name| matches!(states.get(&format!("skill:{name}")), Some(1 | 2)));
+                use aiplane_core::server::db::{system_token_tool_prefs, token_tool_prefs};
+                let (states, default) = if ctx.principal.user_id().is_some() {
+                    (
+                        token_tool_prefs::states_for_token(&ctx.db, token_id).await,
+                        0,
+                    )
+                } else {
+                    (
+                        system_token_tool_prefs::states_for_token(&ctx.db, token_id).await,
+                        system_token_tool_prefs::DEFAULT_MODE,
+                    )
+                };
+                let states = states.map_err(|err| {
+                    ToolError::Failed(format!("reading token skill permissions: {err}"))
+                })?;
+                allowed.retain(|name| {
+                    matches!(token_tool_prefs::skill_mode(&states, name, default), 1 | 2)
+                });
             }
             let registry = self.registry_for(&ctx);
             let skill = match registry.get(&args.name) {
@@ -352,6 +363,56 @@ mod tests {
         assert_eq!(out["name"], "brand");
         assert_eq!(out["body"].as_str().unwrap().trim(), "Do the brand thing.");
         assert_eq!(out["files"], json!(["assets/logo.svg"]));
+    }
+
+    #[tokio::test]
+    async fn system_bearer_uses_system_skill_states_and_only_its_grants() {
+        use aiplane_core::server::db::{WriteTx, system_token_tool_prefs};
+        use aiplane_core::server::principal::{GrantKind, GrantSet, Principal, SystemPrincipal};
+
+        let dir = tempfile::tempdir().unwrap();
+        let tool = ReadSkill::new(
+            store(dir.path(), &["brand", "ungranted"]),
+            user_store_in(dir.path()),
+            rbac_granting(&["*"]),
+        );
+        let mut ctx = ctx().await;
+        sqlx::raw_sql(
+            "INSERT INTO system_principals (id, name, display, created_by, created_at)
+             VALUES ('ci', 'ci', 'CI', 'manager', '2026-01-01');
+             INSERT INTO system_tokens (id, principal_id, name, hash, created_by, created_at, expires_at)
+             VALUES ('token', 'ci', 'Pipeline', 'hash', 'manager', '2026-01-01', '2027-01-01');",
+        )
+        .execute(&ctx.db)
+        .await
+        .unwrap();
+        ctx.token_id = Some("token".into());
+        ctx.principal = Principal::System(SystemPrincipal {
+            id: "ci".into(),
+            name: "ci".into(),
+            grants: Arc::new(GrantSet::new([(GrantKind::Skill, "brand".into())])),
+        });
+        assert!(tool.run(ctx.clone(), json!({"name":"brand"})).await.is_ok());
+        for (mode, allowed) in [(0, false), (2, true)] {
+            let mut tx = WriteTx::begin(&ctx.db).await.unwrap();
+            system_token_tool_prefs::replace_in(
+                &mut tx,
+                "token",
+                &std::collections::HashMap::from([("skill:brand".into(), mode)]),
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(
+                tool.run(ctx.clone(), json!({"name":"brand"})).await.is_ok(),
+                allowed
+            );
+            assert!(
+                tool.run(ctx.clone(), json!({"name":"ungranted"}))
+                    .await
+                    .is_err()
+            );
+        }
     }
 
     #[tokio::test]

@@ -28,7 +28,8 @@ use rama::http::service::web::response::IntoResponse;
 use rama::http::{Request, Response, StatusCode, header};
 use session_core::chrome::read_body_to_bytes;
 use shared::api::{
-    CreateTokenResponse, DeleteResponse, Me, RevokeResponse, TokenSummary, UpdateTokenToolsRequest,
+    CreateTokenResponse, DeleteResponse, Me, RevokeResponse, TokenSummary, TokenToolsSaved,
+    UpdateTokenToolsRequest,
 };
 use uuid::Uuid;
 
@@ -116,6 +117,7 @@ pub(crate) async fn me_response(state: &RamaState, user_id: &str) -> Response {
         is_admin: state.rbac.is_admin(&role_ids),
         can_manage_agents: state.rbac.can_manage_agents(&role_ids),
         can_manage_personal_agents: state.rbac.can_manage_personal_agents(&role_ids),
+        can_manage_system_tokens: state.rbac.can_manage_system_tokens(&role_ids),
         can_use_agent_environment: state.rbac.can_use_agent_environment(&role_ids),
         role_ids,
         allowed_tools,
@@ -299,14 +301,6 @@ pub async fn update_token_tools(
         tools_enabled: body.tools_enabled,
         tool_states: body.tool_states,
     })
-}
-
-#[derive(serde::Serialize, schemars::JsonSchema)]
-pub struct TokenToolsSaved {
-    /// Always `true`.
-    pub ok: bool,
-    pub tools_enabled: bool,
-    pub tool_states: std::collections::BTreeMap<String, String>,
 }
 
 /// POST /api/v0/tokens/{id}/revoke — flip `revoked_at` on an owned active row.
@@ -1597,17 +1591,7 @@ async fn tool_states_for(
         .await
         .unwrap_or_default()
         .into_iter()
-        .map(|(key, mode)| {
-            (
-                key,
-                match mode {
-                    1 => "on",
-                    2 => "auto",
-                    _ => "off",
-                }
-                .into(),
-            )
-        })
+        .map(|(key, mode)| (key, token_tool_prefs::mode_name(mode).into()))
         .collect()
 }
 
@@ -1628,25 +1612,7 @@ async fn validate_token_states(
                 }
             })
             .collect();
-    let mut states = std::collections::HashMap::new();
-    for (key, mode) in requested {
-        if !allowed.contains(key) {
-            return Err(format!("unknown capability key `{key}`"));
-        }
-        match mode.as_str() {
-            "on" => {
-                states.insert(key.clone(), 1);
-            }
-            "off" => {
-                states.insert(key.clone(), 0);
-            }
-            "auto" => {
-                states.insert(key.clone(), 2);
-            }
-            _ => return Err(format!("invalid capability state `{mode}`")),
-        }
-    }
-    Ok(states)
+    aiplane_api::pages::validate_token_states(&allowed, requested)
 }
 
 /// Validate a browser-reported lat/lon pair. On success returns a

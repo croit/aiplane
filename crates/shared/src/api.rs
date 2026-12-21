@@ -46,6 +46,8 @@ pub struct Me {
     pub can_manage_agents: bool,
     #[serde(default)]
     pub can_manage_personal_agents: bool,
+    #[serde(default)]
+    pub can_manage_system_tokens: bool,
     /// Whether the user may turn on and use a personal agent's persistent
     /// environment (`docs/agents-environment.md`).
     #[serde(default)]
@@ -80,6 +82,14 @@ pub struct TokenSummary {
 pub struct UpdateTokenToolsRequest {
     pub tools_enabled: bool,
     #[serde(default)]
+    pub tool_states: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct TokenToolsSaved {
+    /// Always `true`.
+    pub ok: bool,
+    pub tools_enabled: bool,
     pub tool_states: std::collections::BTreeMap<String, String>,
 }
 
@@ -190,8 +200,22 @@ pub struct ErrorBody {
 
 #[cfg(test)]
 mod tests {
-    use super::TokenSummary;
+    use super::{Me, TokenSummary};
     use serde_json::json;
+
+    #[test]
+    fn me_without_system_token_management_defaults_to_false() {
+        let me: Me = serde_json::from_value(json!({
+            "id": "manager",
+            "email": "manager@example.test",
+            "name": null,
+            "roles": [],
+            "can_manage_agents": true
+        }))
+        .unwrap();
+        assert!(me.can_manage_agents);
+        assert!(!me.can_manage_system_tokens);
+    }
 
     #[test]
     fn token_timestamps_keep_their_openapi_formats_and_nullability() {

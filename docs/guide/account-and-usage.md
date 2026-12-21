@@ -71,6 +71,39 @@ Each token card provides four configuration areas:
 
 Use the token's menu to rotate or revoke it. Rotation reveals a replacement credential; update clients that use the old value. Revocation prevents further use. A revoked token card offers removal. Expired and revoked status are shown explicitly.
 
+## Manage system tokens
+
+Open **Workspace → System tokens** (`/system-tokens`) for service credentials
+used by integrations, CI, or other unattended clients. A system token (`gws_`)
+belongs to a standalone system identity. The gateway records who created the
+identity and who issued each token. Requests use the identity's current grants
+without inheriting the creator's or issuer's rights. Personal tools and
+per-user connectors are unavailable.
+
+The page appears when an administrator enables **System token manager** for
+one of your [groups](../admin/access.md). You can manage the identities you
+created while you hold this permission. Administrators have the permission
+and can manage any standalone identity.
+
+1. Select **New system token** to create the system identity. It starts with
+   no grants. Use **Edit grants** to add available models, tools, shared
+   connectors, skills or collections. The picker offers resources you can grant.
+2. Select **Issue token**, set a name and optionally a lifetime and priority.
+   Leave the lifetime blank to use the gateway default. Issuing a token requires
+   access to every grant the identity holds, including the recorded model
+   pools. Copy the plaintext from the reveal dialog; it is shown only once.
+3. Use **Tools** to configure the token. The master switch starts **On**.
+   While it is on, a granted capability set to **On** is offered immediately,
+   **Off** hides it, and **Auto** makes it discoverable through gateway tool
+   search. These settings can only narrow existing grants.
+4. Use **Priority** to choose Low, Medium or High up to your inherited
+   request priority. Administrators can choose any priority. **System default**
+   uses the gateway's default. Saved priority applies when request
+   prioritization is enabled.
+
+**Revoke** invalidates one token. **Disable** revokes every token of the
+identity and leaves the card and its activity history available to view.
+
 ## Read usage and limits
 
 Open `/usage`. Choose a period and optionally filter by source, backend or API token. The page summarizes usage and groups it by backend, source, model and token. Users with permission to view all usage also receive an all-users scope and per-user table; other users see their own scope.

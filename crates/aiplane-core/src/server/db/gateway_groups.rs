@@ -20,7 +20,7 @@ use sqlx::Row;
 
 use super::{DbError, Pool, WriteTx};
 
-const GROUPS_SQL: &str = "SELECT name, description, is_admin, is_default, can_manage_agents, can_manage_personal_agents, can_use_agent_environment, priority FROM gateway_groups ORDER BY name";
+const GROUPS_SQL: &str = "SELECT name, description, is_admin, is_default, can_manage_agents, can_manage_personal_agents, can_manage_system_tokens, can_use_agent_environment, priority FROM gateway_groups ORDER BY name";
 const MAPPINGS_SQL: &str = "SELECT oidc_value, gateway_group FROM oidc_group_mappings";
 const TOOL_GRANTS_SQL: &str = "SELECT gateway_group, tool_id FROM group_tool_grants";
 
@@ -37,6 +37,7 @@ pub struct GroupRow {
     /// `is_admin` implies it; see `Resolver::can_manage_agents`.
     pub can_manage_agents: bool,
     pub can_manage_personal_agents: bool,
+    pub can_manage_system_tokens: bool,
     /// May turn on and use the persistent environment of a personal agent
     /// (`docs/agents-environment.md`). `is_admin` implies it; see
     /// `Resolver::can_use_agent_environment`.
@@ -63,6 +64,7 @@ fn map_group(row: &sqlx::sqlite::SqliteRow) -> Result<GroupRow, DbError> {
         is_default: row.try_get::<i64, _>("is_default")? != 0,
         can_manage_agents: row.try_get::<i64, _>("can_manage_agents")? != 0,
         can_manage_personal_agents: row.try_get::<i64, _>("can_manage_personal_agents")? != 0,
+        can_manage_system_tokens: row.try_get::<i64, _>("can_manage_system_tokens")? != 0,
         can_use_agent_environment: row.try_get::<i64, _>("can_use_agent_environment")? != 0,
     })
 }
@@ -222,6 +224,23 @@ pub async fn set_can_manage_personal_agents(
 ) -> Result<bool, DbError> {
     let changed = sqlx::query(
         "UPDATE gateway_groups SET can_manage_personal_agents = ?, updated_at = ? WHERE name = ?",
+    )
+    .bind(i64::from(enabled))
+    .bind(Timestamp::now().to_string())
+    .bind(name)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(changed > 0)
+}
+
+pub async fn set_can_manage_system_tokens(
+    pool: &Pool,
+    name: &str,
+    enabled: bool,
+) -> Result<bool, DbError> {
+    let changed = sqlx::query(
+        "UPDATE gateway_groups SET can_manage_system_tokens = ?, updated_at = ? WHERE name = ?",
     )
     .bind(i64::from(enabled))
     .bind(Timestamp::now().to_string())
@@ -494,7 +513,7 @@ pub async fn set_priority(
     Ok(())
 }
 
-pub(super) fn decode_priority(
+pub fn decode_priority(
     value: Option<String>,
 ) -> Result<Option<crate::server::priority::Priority>, DbError> {
     value
@@ -514,6 +533,17 @@ mod tests {
     use super::*;
     use crate::server::db::open;
     use std::path::Path;
+
+    #[test]
+    fn decodes_only_supported_database_priorities() {
+        use crate::server::priority::Priority;
+        assert_eq!(decode_priority(None).unwrap(), None);
+        assert_eq!(
+            decode_priority(Some("low".into())).unwrap(),
+            Some(Priority::Low)
+        );
+        assert!(decode_priority(Some("urgent".into())).is_err());
+    }
 
     async fn fresh() -> Pool {
         open(Path::new(":memory:")).await.unwrap()

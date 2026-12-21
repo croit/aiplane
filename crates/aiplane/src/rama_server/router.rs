@@ -283,6 +283,18 @@ pub fn router(state: Arc<RamaState>) -> Router<Arc<RamaState>, Endpoint> {
             "/api/v0/system-principals/{id}/tokens/{token_id}/revoke",
             pages::json_principals::revoke_token,
         )
+        .with_put(
+            "/api/v0/system-principals/{id}/tokens/{token_id}/priority",
+            pages::json_principals::token_priority,
+        )
+        .with_get(
+            "/api/v0/system-principals/{id}/tokens/{token_id}/tools",
+            pages::json_principals::token_tools,
+        )
+        .with_put(
+            "/api/v0/system-principals/{id}/tokens/{token_id}/tools",
+            pages::json_principals::token_tools,
+        )
         // Agent definitions (docs/agents.md → "Agent definition"): can_manage_agents plus a share.
         .with_get(
             "/api/v0/agent-resources",

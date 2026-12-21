@@ -25,6 +25,7 @@ use crate::common::{self, TEST_SECRET};
 use aiplane::rama_server::{RamaState, SessionStore};
 use aiplane_core::server::db::{self, gateway_groups, mcp_catalog, skill_grants, users};
 use aiplane_core::server::principal::{GrantKind, Principal};
+use aiplane_core::server::priority::{BackendPriority, Priority, PriorityMapping};
 use aiplane_core::server::rbac::Resolver;
 use aiplane_core::server::upstreams::{
     self,
@@ -80,6 +81,12 @@ impl Fixture {
             .await
     }
 
+    async fn put(&self, cookie: &str, uri: &str, body: Value) -> (StatusCode, Value) {
+        let mut req = common::post_json(uri, cookie, &body.to_string());
+        *req.method_mut() = Method::PUT;
+        self.send(req).await
+    }
+
     async fn get(&self, cookie: &str, uri: &str) -> (StatusCode, Value) {
         self.send(
             Request::builder()
@@ -107,6 +114,14 @@ impl Fixture {
             json!({ "kind": kind, "ref": r }),
         )
         .await
+    }
+
+    async fn create_agent(&self, cookie: &str, name: &str) -> String {
+        let (status, body) = self
+            .post(cookie, "/api/v0/agents", json!({"name": name}))
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        body["agent"]["id"].as_str().unwrap().to_owned()
     }
 
     async fn token(&self, cookie: &str, id: &str) -> (String, String) {
@@ -295,6 +310,10 @@ async fn fixture() -> Fixture {
 }
 
 async fn fixture_with_usage(metered: bool) -> Fixture {
+    fixture_with_options(metered, false).await
+}
+
+async fn fixture_with_options(metered: bool, priority_enabled: bool) -> Fixture {
     let upstream = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
@@ -345,6 +364,7 @@ async fn fixture_with_usage(metered: bool) -> Fixture {
     let pool = db::open(std::path::Path::new(":memory:")).await.unwrap();
     let mut pools = HashMap::new();
     let mut open = chat_pool(&upstream.uri(), vec![]);
+    open.backend[0].priority = BackendPriority::Custom(PriorityMapping::lower_first());
     open.backend[0].alias = HashMap::from([("fast".to_string(), Some("model-a".to_string()))]);
     pools.insert("pool".to_string(), open);
     pools.insert(
@@ -397,20 +417,21 @@ async fn fixture_with_usage(metered: bool) -> Fixture {
     let tools = ToolRegistry::new()
         .with(CurrentTimestamp)
         .with(Echo)
+        .with(aiplane_tools::memory::Remember)
+        .with(aiplane_tools::ask_user::AskUser)
+        .with(aiplane_tools::document::CreateDocument)
+        .with(aiplane_tools::document::EditDocument)
         .with(ReadSkill::new(
             skills.clone(),
             user_skills.clone(),
             rbac.clone(),
         ));
-    let app = AppState::new(
-        common::test_config(),
-        pool.clone(),
-        registry,
-        Arc::new(tools),
-        rbac,
-    )
-    .with_skills(skills)
-    .with_user_skills(user_skills);
+    let mut config = common::test_config();
+    config.gateway.priority_enabled = priority_enabled;
+    config.gateway.default_priority = Priority::Medium;
+    let app = AppState::new(config, pool.clone(), registry, Arc::new(tools), rbac)
+        .with_skills(skills)
+        .with_user_skills(user_skills);
     let usage = if metered {
         aiplane_core::server::usage::spawn(pool.clone(), 90)
     } else {
@@ -448,6 +469,9 @@ async fn fixture_with_usage(metered: bool) -> Fixture {
         .await
         .unwrap();
     gateway_groups::set_can_manage_agents(&pool, "managers", true)
+        .await
+        .unwrap();
+    gateway_groups::set_can_manage_system_tokens(&pool, "managers", true)
         .await
         .unwrap();
     gateway_groups::set_mappings_for_group(&pool, "managers", &["managers".into()])
@@ -519,6 +543,369 @@ async fn fixture_with_usage(metered: bool) -> Fixture {
         other_manager,
         plain,
     }
+}
+
+#[tokio::test]
+async fn system_token_priority_is_capped_on_write_and_used_on_dispatch() {
+    let fx = fixture_with_options(false, true).await;
+    gateway_groups::set_priority(&fx.state.db, "managers", Some(Priority::Low))
+        .await
+        .unwrap();
+    fx.state.reload_rbac().await;
+    let id = fx.create(&fx.manager, "priority-client").await;
+    assert_eq!(
+        fx.grant(&fx.manager, &id, "model", "model-a").await.0,
+        StatusCode::CREATED
+    );
+    let issue = format!("/api/v0/system-principals/{id}/tokens");
+    let ceiling_error =
+        session_core::i18n::t(session_core::i18n::Lang::En, "priority-error-ceiling");
+    for request in [
+        json!({"name":"batch"}),
+        json!({"name":"batch", "priority":null}),
+        json!({"name":"batch", "priority":"medium"}),
+    ] {
+        let (status, body) = fx.post(&fx.manager, &issue, request).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["error"]["message"], ceiling_error);
+    }
+    let (status, issued) = fx
+        .post(
+            &fx.manager,
+            &issue,
+            json!({"name":"batch", "priority":"low"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{issued}");
+    assert_eq!(issued["token"]["priority"], "low");
+    let token_id = issued["token"]["id"].as_str().unwrap();
+    let bearer = issued["plaintext"].as_str().unwrap();
+    let priority = format!("{issue}/{token_id}/priority");
+    let other = fx.create(&fx.manager, "other-priority-client").await;
+    for (actor, uri) in [
+        (&fx.other_manager, priority.clone()),
+        (
+            &fx.manager,
+            format!("/api/v0/system-principals/{other}/tokens/{token_id}/priority"),
+        ),
+    ] {
+        assert_eq!(
+            fx.put(actor, &uri, json!({"priority":"low"})).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    let mapping = PriorityMapping::lower_first();
+    for value in [json!("high"), Value::Null] {
+        let (status, body) = fx
+            .put(&fx.manager, &priority, json!({"priority": value}))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["error"]["message"], ceiling_error);
+        assert_eq!(fx.chat(bearer).await, StatusCode::OK);
+        assert_eq!(fx.last_upstream_body().await["priority"], mapping.low);
+    }
+    let (status, body) = fx
+        .put(&fx.manager, &priority, json!({"priority":"low"}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(fx.chat(bearer).await, StatusCode::OK);
+    assert_eq!(fx.last_upstream_body().await["priority"], mapping.low);
+    for (value, expected) in [(json!("high"), mapping.high), (Value::Null, mapping.medium)] {
+        let (status, body) = fx
+            .put(&fx.admin, &priority, json!({"priority": value}))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["priority"], value);
+        let (_, detail) = fx
+            .get(&fx.admin, &format!("/api/v0/system-principals/{id}"))
+            .await;
+        assert_eq!(detail["principal"]["tokens"][0]["priority"], value);
+        assert_eq!(fx.chat(bearer).await, StatusCode::OK);
+        assert_eq!(fx.last_upstream_body().await["priority"], expected);
+    }
+    let (status, issued) = fx.post(&fx.admin, &issue, json!({"name":"default"})).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(issued["token"].get("priority"), Some(&Value::Null));
+    let bearer = issued["plaintext"].as_str().unwrap();
+    assert_eq!(fx.chat(bearer).await, StatusCode::OK);
+    assert_eq!(fx.last_upstream_body().await["priority"], mapping.medium);
+}
+
+#[tokio::test]
+async fn new_standalone_and_agent_tokens_offer_granted_tools_by_default() {
+    let fx = fixture().await;
+    for id in [
+        fx.create(&fx.manager, "default-tools-ci").await,
+        fx.create_agent(&fx.manager, "default-tools-agent").await,
+    ] {
+        for (kind, resource) in [("model", "model-a"), ("tool", TIME)] {
+            assert_eq!(
+                fx.grant(&fx.manager, &id, kind, resource).await.0,
+                StatusCode::CREATED
+            );
+        }
+        let (bearer, _) = fx.token(&fx.manager, &id).await;
+        assert_eq!(fx.chat(&bearer).await, StatusCode::OK);
+        assert_eq!(fx.offered_tools().await, [TIME]);
+    }
+}
+
+#[tokio::test]
+async fn inactive_system_tokens_do_not_accept_or_audit_settings_changes() {
+    let fx = fixture().await;
+    let id = fx.create(&fx.manager, "inactive-client").await;
+    let detail = format!("/api/v0/system-principals/{id}");
+    for revoked in [true, false] {
+        let (_, token) = fx.token(&fx.manager, &id).await;
+        let path = format!("{detail}/tokens/{token}");
+        if revoked {
+            assert_eq!(
+                fx.post(&fx.manager, &format!("{path}/revoke"), json!({}))
+                    .await
+                    .0,
+                StatusCode::NO_CONTENT
+            );
+        } else {
+            sqlx::query(
+                "UPDATE system_tokens SET expires_at = '2000-01-01T00:00:00Z' WHERE id = ?",
+            )
+            .bind(&token)
+            .execute(&fx.state.db)
+            .await
+            .unwrap();
+        }
+        let (_, before) = fx.get(&fx.manager, &detail).await;
+        for (setting, body) in [
+            ("priority", json!({"priority":"low"})),
+            ("tools", json!({"tools_enabled":false})),
+        ] {
+            let (status, reply) = fx
+                .put(&fx.manager, &format!("{path}/{setting}"), body)
+                .await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{setting}: {reply}");
+        }
+        let (_, after) = fx.get(&fx.manager, &detail).await;
+        assert_eq!(before["principal"]["audit"], after["principal"]["audit"]);
+    }
+}
+
+#[tokio::test]
+async fn system_token_issuance_reports_malformed_lifetime_separately_from_invalid_priority() {
+    let fx = fixture().await;
+    let id = fx.create(&fx.manager, "ci").await;
+    let path = format!("/api/v0/system-principals/{id}/tokens");
+    for (body, expected) in [
+        (json!({"name":"ci", "ttl_days":"30"}), "ttl_days"),
+        (
+            json!({"name":"ci", "priority":"urgent"}),
+            "low, medium, high or null",
+        ),
+    ] {
+        let (status, error) = fx.post(&fx.manager, &path, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        assert!(
+            error["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(expected),
+            "{error}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn system_token_tools_disclose_only_granted_auto_tools() {
+    let fx = fixture().await;
+    let id = fx.create(&fx.manager, "auto-client").await;
+    for (kind, resource) in [("model", "model-a"), ("tool", TIME)] {
+        assert_eq!(
+            fx.grant(&fx.manager, &id, kind, resource).await.0,
+            StatusCode::CREATED
+        );
+    }
+    let issue = format!("/api/v0/system-principals/{id}/tokens");
+    let (_, issued) = fx.post(&fx.manager, &issue, json!({"name":"tools"})).await;
+    let bearer = issued["plaintext"].as_str().unwrap();
+    let token_id = issued["token"]["id"].as_str().unwrap();
+    for (kind, resource) in [
+        (GrantKind::Tool, "remember"),
+        (GrantKind::Connector, PER_USER),
+    ] {
+        aiplane_agents::db::system_principals::add_grant(
+            &fx.state.db,
+            &id,
+            kind,
+            resource,
+            "admin",
+        )
+        .await
+        .unwrap();
+    }
+    let tools_path = format!("{issue}/{token_id}/tools");
+    let (status, initial) = fx.get(&fx.manager, &tools_path).await;
+    assert_eq!(status, StatusCode::OK, "{initial}");
+    assert_eq!(initial["ok"], true);
+    assert_eq!(initial["tools_enabled"], true);
+    assert_eq!(initial["tool_states"], json!({TIME:"on"}));
+    let capabilities = initial["capabilities"].as_array().expect("tool metadata");
+    assert_eq!(capabilities.len(), 1);
+    assert_eq!(capabilities[0]["key"], TIME);
+    assert_eq!(capabilities[0]["title"], "Current date & time");
+    assert!(
+        capabilities[0]["description"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty())
+    );
+    assert_eq!(capabilities[0]["kind"], "tool");
+    assert_eq!(capabilities[0]["group"], "utility");
+    assert_eq!(
+        fx.get(&fx.other_manager, &tools_path).await.0,
+        StatusCode::NOT_FOUND
+    );
+    for key in ["company_echo", "remember", "mcp__privdrive"] {
+        let requested = json!({"tools_enabled":true, "tool_states":{key:"on"}});
+        assert_eq!(
+            fx.put(&fx.manager, &tools_path, requested).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    for (enabled, states, expected) in [
+        (true, json!({}), vec![TIME]),
+        (true, json!({TIME:"off"}), vec![]),
+        (false, json!({TIME:"auto"}), vec![]),
+    ] {
+        let (status, saved) = fx
+            .put(
+                &fx.manager,
+                &tools_path,
+                json!({
+                    "tools_enabled": enabled, "tool_states": states,
+                }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert_eq!(
+            saved,
+            json!({"ok":true, "tools_enabled":enabled, "tool_states":states})
+        );
+        assert_eq!(fx.chat(bearer).await, StatusCode::OK);
+        assert_eq!(fx.offered_tools().await, expected);
+    }
+    let (_, saved) = fx.get(&fx.manager, &tools_path).await;
+    assert_eq!(saved["tools_enabled"], false);
+    assert_eq!(saved["tool_states"], json!({TIME:"auto"}));
+    assert_eq!(saved["capabilities"], initial["capabilities"]);
+    assert_eq!(
+        fx.put(
+            &fx.manager,
+            &tools_path,
+            json!({
+                "tools_enabled":true, "tool_states":{TIME:"auto"},
+            })
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "choices":[{"message":{"role":"assistant", "tool_calls":[{
+                "id":"search", "type":"function", "function":{
+                    "name":"search_gateway_tools", "arguments":r#"{"query":"get_current_timestamp"}"#,
+                },
+            }]}, "finish_reason":"tool_calls"}],
+        })))
+        .with_priority(1)
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&fx.upstream)
+        .await;
+    let before = fx.upstream.received_requests().await.unwrap().len();
+    assert_eq!(fx.chat(bearer).await, StatusCode::OK);
+    let calls = fx.upstream.received_requests().await.unwrap();
+    assert_eq!(calls.len(), before + 2);
+    let initial: Value = serde_json::from_slice(&calls[before].body).unwrap();
+    assert_eq!(initial["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        initial["tools"][0]["function"]["name"],
+        "search_gateway_tools"
+    );
+    assert_eq!(fx.offered_tools().await, ["search_gateway_tools", TIME]);
+    let round = fx.last_upstream_body().await;
+    let result = round["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "tool")
+        .unwrap();
+    let result: Value = serde_json::from_str(result["content"].as_str().unwrap()).unwrap();
+    assert_eq!(result["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(result["tools"][0]["name"], TIME);
+}
+
+#[tokio::test]
+async fn agent_token_tool_settings_require_write_and_use_skill_and_connector_keys() {
+    let fx = fixture().await;
+    let id = fx.create_agent(&fx.manager, "token-agent").await;
+    for (kind, resource) in [
+        ("model", "model-a"),
+        ("tool", "read_skill"),
+        ("skill", "brand"),
+        ("connector", GLOBAL),
+    ] {
+        assert_eq!(
+            fx.grant(&fx.manager, &id, kind, resource).await.0,
+            StatusCode::CREATED
+        );
+    }
+    let (bearer, token_id) = fx.token(&fx.manager, &id).await;
+    let path = format!("/api/v0/system-principals/{id}/tokens/{token_id}/tools");
+    let (status, initial) = fx.get(&fx.manager, &path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        initial["tool_states"],
+        json!({"mcp__globaltools":"on", "skill:brand":"on"})
+    );
+    let rows = initial["capabilities"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["key"], "mcp__globaltools");
+    assert_eq!(rows[0]["group"], "integrations");
+    assert_eq!(rows[1]["key"], "brand");
+    assert_eq!(rows[1]["kind"], "skill");
+    assert_eq!(rows[1]["title"], "Brand");
+    assert_eq!(fx.chat(&bearer).await, StatusCode::OK);
+    assert_eq!(
+        fx.offered_tools().await,
+        ["mcp__globaltools__shared_lookup", "read_skill"]
+    );
+    for (access, status) in [("read", StatusCode::FORBIDDEN), ("write", StatusCode::OK)] {
+        let (shared, reply) = fx
+            .post(
+                &fx.manager,
+                &format!("/api/v0/agents/{id}/shares"),
+                json!({"subject_kind":"user", "subject_id":"other-manager", "access":access}),
+            )
+            .await;
+        assert!(shared.is_success(), "{reply}");
+        assert_eq!(fx.get(&fx.other_manager, &path).await.0, status);
+        assert_eq!(
+            fx.put(
+                &fx.other_manager,
+                &path,
+                json!({
+                    "tools_enabled":true,
+                    "tool_states":{"mcp__globaltools":"off", "skill:brand":"auto"},
+                })
+            )
+            .await
+            .0,
+            status
+        );
+    }
+    assert_eq!(fx.chat(&bearer).await, StatusCode::OK);
+    assert_eq!(fx.offered_tools().await, ["search_gateway_tools"]);
 }
 
 fn person_principal(id: &str) -> Principal {
@@ -672,6 +1059,201 @@ async fn a_grant_beyond_the_managers_own_rights_is_refused_naming_the_resource()
 }
 
 #[tokio::test]
+async fn standalone_management_is_independent_of_agent_management() {
+    let fx = fixture().await;
+    let path = "/api/v0/system-principals";
+    let hidden = fx.create(&fx.admin, "admin-ci").await;
+    let agent_id = fx.create_agent(&fx.manager, "agent-ci").await;
+    for (enabled, status) in [(false, StatusCode::FORBIDDEN), (true, StatusCode::CREATED)] {
+        let (saved, _) = fx
+            .send(
+                Request::builder()
+                    .method(Method::PUT)
+                    .uri("/api/v0/admin/groups")
+                    .header("cookie", format!("id={}", fx.admin))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "name": "managers", "oidc_values": ["managers"],
+                            "can_manage_agents": !enabled, "can_manage_system_tokens": enabled,
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(saved, StatusCode::OK);
+        let (_, me) = fx.get(&fx.manager, "/api/v0/me").await;
+        let (created, _) = fx.post(&fx.manager, path, json!({"name": "my-ci"})).await;
+        assert_eq!(created, status);
+        assert_eq!(me["can_manage_system_tokens"], enabled);
+        let (_, list) = fx.get(&fx.manager, path).await;
+        let rows = list["principals"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{list}");
+        if enabled {
+            assert_eq!(rows[0]["name"], "my-ci");
+            assert_eq!(rows[0]["is_agent"], false);
+            let own = rows[0]["id"].as_str().unwrap();
+            assert_eq!(
+                fx.get(&fx.manager, &format!("{path}/{own}")).await.0,
+                StatusCode::OK
+            );
+            assert_eq!(
+                fx.get(
+                    &fx.manager,
+                    &format!("/api/v0/agent-resources?agent_id={own}")
+                )
+                .await
+                .0,
+                StatusCode::OK
+            );
+            assert_eq!(
+                fx.grant(&fx.manager, own, "tool", TIME).await.0,
+                StatusCode::CREATED
+            );
+            let (_, token) = fx.token(&fx.manager, own).await;
+            assert_eq!(
+                fx.post(
+                    &fx.manager,
+                    &format!("{path}/{own}/tokens/{token}/revoke"),
+                    json!({})
+                )
+                .await
+                .0,
+                StatusCode::NO_CONTENT,
+            );
+            assert_eq!(
+                fx.get(&fx.manager, &format!("{path}/{hidden}")).await.0,
+                StatusCode::NOT_FOUND
+            );
+        } else {
+            assert_eq!(rows[0]["id"], agent_id);
+            assert_eq!(rows[0]["is_agent"], true);
+            assert_eq!(
+                fx.get(&fx.manager, &format!("{path}/{hidden}")).await.0,
+                StatusCode::NOT_FOUND
+            );
+        }
+    }
+    let (_, list) = fx.get(&fx.admin, path).await;
+    assert_eq!(list["principals"].as_array().unwrap().len(), 3, "{list}");
+}
+
+#[tokio::test]
+async fn standalone_grant_catalog_lists_only_bearer_usable_tools() {
+    let fx = fixture().await;
+    gateway_groups::set_tools_for_group(
+        &fx.state.db,
+        "admins",
+        &["ask_user", "create_document", "edit_document", "remember"].map(str::to_owned),
+    )
+    .await
+    .unwrap();
+    fx.state.reload_rbac().await;
+    let standalone = fx.create(&fx.admin, "ci").await;
+    let agent = fx.create_agent(&fx.admin, "agent-ci").await;
+    let resource_path = "/api/v0/agent-resources?agent_id=";
+    for (id, is_agent) in [(&standalone, false), (&agent, true)] {
+        let (status, resources) = fx.get(&fx.admin, &format!("{resource_path}{id}")).await;
+        assert_eq!(status, StatusCode::OK, "{resources}");
+        let rows = items(&resources);
+        assert!(rows.iter().any(|entry| entry["key"] == TIME), "{rows:?}");
+        for key in ["ask_user", "document", "memory"] {
+            assert_eq!(
+                rows.iter().any(|entry| entry["key"] == key),
+                is_agent,
+                "{key}: {rows:?}"
+            );
+        }
+        let document = rows.iter().find(|entry| entry["key"] == "document");
+        if let Some(entry) = document {
+            assert_eq!(
+                entry["grant"]["refs"],
+                json!(["create_document", "edit_document"])
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn standalone_grant_writes_refuse_chat_only_and_person_tools() {
+    let fx = fixture().await;
+    let id = fx.create(&fx.admin, "ci").await;
+    for (tool, message) in [
+        ("ask_user", "system-token-error-chat-tool"),
+        ("create_document", "system-token-error-chat-tool"),
+        ("remember", "system-token-error-person-tool"),
+        ("browser_control", "system-token-error-person-tool"),
+    ] {
+        let (status, body) = fx.grant(&fx.admin, &id, "tool", tool).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(
+            body["error"]["message"],
+            session_core::i18n::t(session_core::i18n::Lang::En, message),
+            "{tool}"
+        );
+    }
+    assert_eq!(
+        fx.grant(&fx.admin, &id, "tool", TIME).await.0,
+        StatusCode::CREATED
+    );
+}
+
+#[tokio::test]
+async fn person_tools_are_ungrantable_to_standalone_principals_and_hidden_from_bearers() {
+    let fx = fixture().await;
+    gateway_groups::set_tools_for_group(&fx.state.db, "admins", &["remember".into()])
+        .await
+        .unwrap();
+    fx.state.reload_rbac().await;
+    let id = fx.create(&fx.manager, "ci").await;
+    let (status, body) = fx.grant(&fx.admin, &id, "tool", "remember").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let agent = fx.create_agent(&fx.manager, "agent-ci").await;
+    for (id, includes_memory) in [(&id, false), (&agent, true)] {
+        let (status, resources) = fx
+            .get(&fx.admin, &format!("/api/v0/agent-resources?agent_id={id}"))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{resources}");
+        assert_eq!(
+            items(&resources).iter().any(|item| item["tools"]
+                .as_array()
+                .is_some_and(|tools| tools.contains(&json!("remember")))),
+            includes_memory,
+            "{resources}",
+        );
+    }
+    assert_eq!(
+        fx.grant(&fx.admin, &agent, "tool", "remember").await.0,
+        StatusCode::CREATED
+    );
+    // A standalone principal can still have a grant saved before the restriction.
+    aiplane_agents::db::system_principals::add_grant(
+        &fx.state.db,
+        &id,
+        GrantKind::Tool,
+        "remember",
+        "admin",
+    )
+    .await
+    .unwrap();
+    for id in [&id, &agent] {
+        assert_eq!(
+            fx.grant(&fx.admin, id, "tool", TIME).await.0,
+            StatusCode::CREATED
+        );
+        // The manager's model grant keeps requests on the upstream inspected by offered_tools.
+        assert_eq!(
+            fx.grant(&fx.manager, id, "model", "model-a").await.0,
+            StatusCode::CREATED
+        );
+        let (bearer, _) = fx.token(&fx.admin, id).await;
+        assert_eq!(fx.chat(&bearer).await, StatusCode::OK);
+        assert_eq!(fx.offered_tools().await, [TIME]);
+    }
+}
+
+#[tokio::test]
 async fn a_person_without_agent_management_cannot_create_or_configure() {
     let fx = fixture().await;
     let id = fx.create(&fx.admin, "ci").await;
@@ -689,7 +1271,7 @@ async fn a_person_without_agent_management_cannot_create_or_configure() {
         body["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("enable agent management"),
+            .contains("system token management"),
         "{body}"
     );
     for uri in [
@@ -733,6 +1315,9 @@ async fn every_route_needs_a_session() {
         (Method::POST, "/api/v0/system-principals/p/grants/revoke"),
         (Method::POST, "/api/v0/system-principals/p/tokens"),
         (Method::POST, "/api/v0/system-principals/p/tokens/t/revoke"),
+        (Method::PUT, "/api/v0/system-principals/p/tokens/t/priority"),
+        (Method::GET, "/api/v0/system-principals/p/tokens/t/tools"),
+        (Method::PUT, "/api/v0/system-principals/p/tokens/t/tools"),
     ];
     for (verb, uri) in routes {
         let (status, _) = fx.send(common::req(verb.clone(), uri)).await;
@@ -740,12 +1325,15 @@ async fn every_route_needs_a_session() {
     }
 }
 
-/// The principal keeps its grants when the manager who made them loses their
-/// rights or leaves; a token that manager minted does not, because it is
-/// capped at what its minter holds now. An admin's token is not.
 #[tokio::test]
-async fn grants_survive_the_granting_manager_losing_rights_and_leaving() {
+async fn standalone_tokens_survive_the_minter_losing_rights_and_leaving() {
     let fx = fixture().await;
+    let mut creator = users::find_by_id(&fx.state.db, "manager")
+        .await
+        .unwrap()
+        .unwrap();
+    creator.name = Some("Integration Manager".into());
+    users::upsert(&fx.state.db, &creator).await.unwrap();
     let id = fx.create(&fx.manager, "ci").await;
     assert_eq!(
         fx.grant(&fx.manager, &id, "model", "model-a").await.0,
@@ -756,27 +1344,44 @@ async fn grants_survive_the_granting_manager_losing_rights_and_leaving() {
         StatusCode::CREATED
     );
     let (managers, _) = fx.token(&fx.manager, &id).await;
-    let (bearer, _) = fx.token(&fx.admin, &id).await;
-
-    gateway_groups::set_can_manage_agents(&fx.state.db, "managers", false)
-        .await
-        .unwrap();
+    let path = format!("/api/v0/system-principals/{id}");
+    let (_, detail) = fx.get(&fx.admin, &path).await;
+    for view in [&detail["principal"], &detail["principal"]["tokens"][0]] {
+        assert_eq!(view["created_by"], "manager");
+        assert_eq!(view["created_by_email"], "manager@example.com");
+        assert_eq!(view["created_by_name"], "Integration Manager");
+    }
+    let response = fx.send(
+        Request::builder()
+            .method(Method::PUT)
+            .uri("/api/v0/admin/groups")
+            .header("cookie", format!("id={}", fx.admin))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"name":"managers","oidc_values":["managers"],"can_manage_system_tokens":false}"#))
+            .unwrap(),
+    ).await;
+    assert_eq!(response.0, StatusCode::OK);
     gateway_groups::set_tools_for_group(&fx.state.db, "everyone", &[])
         .await
         .unwrap();
+    fx.state.reload_rbac().await;
+    assert_eq!(fx.chat(&managers).await, StatusCode::OK);
+    assert_eq!(fx.offered_tools().await, [TIME]);
+
     sqlx::query("DELETE FROM users WHERE id = 'manager'")
         .execute(&fx.state.db)
         .await
         .unwrap();
     fx.state.reload_rbac().await;
 
-    assert_eq!(fx.chat(&bearer).await, StatusCode::OK);
+    assert_eq!(fx.chat(&managers).await, StatusCode::OK);
     assert_eq!(fx.offered_tools().await, [TIME]);
-    assert_ne!(
-        fx.chat(&managers).await,
-        StatusCode::OK,
-        "a token of a manager who left reaches nothing"
-    );
+    let (_, detail) = fx.get(&fx.admin, &path).await;
+    for view in [&detail["principal"], &detail["principal"]["tokens"][0]] {
+        assert_eq!(view["created_by"], "manager");
+        assert_eq!(view.get("created_by_email"), Some(&Value::Null));
+        assert_eq!(view.get("created_by_name"), Some(&Value::Null));
+    }
 }
 
 /// A token a manager minted is capped at authentication time at what the
@@ -785,7 +1390,7 @@ async fn grants_survive_the_granting_manager_losing_rights_and_leaving() {
 #[tokio::test]
 async fn a_managers_token_is_capped_at_the_managers_current_rights() {
     let fx = fixture().await;
-    let id = fx.create(&fx.manager, "ci").await;
+    let id = fx.create_agent(&fx.manager, "agent-ci").await;
     assert_eq!(
         fx.grant(&fx.manager, &id, "model", "model-a").await.0,
         StatusCode::CREATED
@@ -808,6 +1413,12 @@ async fn a_managers_token_is_capped_at_the_managers_current_rights() {
     );
     assert_eq!(fx.chat(&admins).await, StatusCode::OK);
     assert_eq!(fx.offered_tools().await, [TIME]);
+    sqlx::query("DELETE FROM users WHERE id = 'manager'")
+        .execute(&fx.state.db)
+        .await
+        .unwrap();
+    fx.state.reload_rbac().await;
+    assert_ne!(fx.chat(&managers).await, StatusCode::OK);
 }
 
 /// The cap is reused between requests, but never past a change: a revoked
@@ -815,7 +1426,7 @@ async fn a_managers_token_is_capped_at_the_managers_current_rights() {
 #[tokio::test]
 async fn a_reused_cap_never_outlives_a_revoked_grant_or_a_minters_lost_right() {
     let fx = fixture().await;
-    let id = fx.create(&fx.manager, "ci").await;
+    let id = fx.create_agent(&fx.manager, "agent-ci").await;
     fx.grant(&fx.manager, &id, "model", "model-a").await;
     fx.grant(&fx.manager, &id, "tool", TIME).await;
     let (managers, _) = fx.token(&fx.manager, &id).await;
@@ -848,6 +1459,71 @@ async fn a_reused_cap_never_outlives_a_revoked_grant_or_a_minters_lost_right() {
         fx.offered_tools().await.is_empty(),
         "the minter lost the tool, and the reload let go of the cap"
     );
+}
+
+#[tokio::test]
+async fn grant_views_show_the_grantor_or_null_when_the_user_is_gone() {
+    let fx = fixture().await;
+    let mut manager = users::find_by_id(&fx.state.db, "manager")
+        .await
+        .unwrap()
+        .unwrap();
+    manager.name = Some("Integration Manager".into());
+    users::upsert(&fx.state.db, &manager).await.unwrap();
+    let id = fx.create(&fx.manager, "ci").await;
+    let agent_id = fx.create_agent(&fx.manager, "agent-ci").await;
+    for target in [&id, &agent_id] {
+        assert_eq!(
+            fx.grant(&fx.manager, target, "tool", TIME).await.0,
+            StatusCode::CREATED
+        );
+    }
+
+    for (name, email) in [
+        (json!("Integration Manager"), json!("manager@example.com")),
+        (Value::Null, Value::Null),
+    ] {
+        let (status, detail) = fx
+            .get(&fx.admin, &format!("/api/v0/system-principals/{id}"))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        let (status, agent) = fx
+            .get(&fx.admin, &format!("/api/v0/agents/{agent_id}"))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{agent}");
+        let (status, list) = fx.get(&fx.admin, "/api/v0/system-principals").await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        let listed = list["principals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .expect("standalone principal is listed for the admin");
+        for grant in [
+            &detail["principal"]["grants"][0],
+            &agent["agent"]["grants"][0],
+            &listed["grants"][0],
+        ] {
+            assert_eq!(grant["granted_by"], "manager");
+            assert_eq!(grant.get("granted_by_name"), Some(&name));
+            assert_eq!(grant.get("granted_by_email"), Some(&email));
+        }
+        let event = detail["principal"]["audit"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|event| event["kind"] == "grant_added")
+            .expect("grant addition has an audit event");
+        assert_eq!(event["actor_id"], "manager");
+        assert_eq!(event.get("actor_name"), Some(&name));
+        assert_eq!(event.get("actor_email"), Some(&email));
+        if !name.is_null() {
+            sqlx::query("DELETE FROM users WHERE id = 'manager'")
+                .execute(&fx.state.db)
+                .await
+                .unwrap();
+        }
+    }
 }
 
 #[tokio::test]
@@ -1597,7 +2273,7 @@ async fn a_model_grant_routes_only_through_the_pools_its_manager_could_use() {
 #[tokio::test]
 async fn a_minted_token_narrows_a_model_grant_to_the_minters_pools() {
     let fx = fixture().await;
-    let id = fx.create(&fx.manager, "ci").await;
+    let id = fx.create_agent(&fx.manager, "agent-ci").await;
     let (status, body) = fx.grant(&fx.admin, &id, "model", "model-a").await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let principal = aiplane_agents::db::system_principals::load_active(&fx.state.db, &id)
@@ -1647,6 +2323,25 @@ async fn a_minted_token_narrows_a_model_grant_to_the_minters_pools() {
             .is_empty(),
         "a manager's token never lands on a pool the manager may not use"
     );
+}
+
+#[tokio::test]
+async fn minting_an_unbound_token_requires_the_whole_model_pool_grant() {
+    let fx = fixture().await;
+    let id = fx.create(&fx.manager, "ci").await;
+    assert_eq!(
+        fx.grant(&fx.admin, &id, "model", "model-a").await.0,
+        StatusCode::CREATED,
+    );
+    let (status, body) = fx
+        .post(
+            &fx.manager,
+            &format!("/api/v0/system-principals/{id}/tokens"),
+            json!({"name": "pipeline"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"]["code"], "token_exceeds_manager");
 }
 
 /// A grant on the alias `fast` is a grant on the name `fast`: a caller

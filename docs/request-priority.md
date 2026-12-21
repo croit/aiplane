@@ -82,9 +82,17 @@ accepts the same priority field and requires a session belonging to the token ow
 The server returns 403 for a value above the owner's current inherited priority,
 unless the owner is an administrator, and 404 for missing or foreign tokens.
 Invalid priority values return 400. Rejected saves leave the token unchanged.
+
 `GET /api/v0/tokens/details` includes each token's saved `priority`, the caller's
 `owner_priority` and `max_priority`, and `priority_enabled`.
 Client-supplied priority in model request bodies cannot elevate the caller.
+
+[System tokens](auth.md#management-api) accept an optional `priority` when
+issued or updated. Omitting it or sending `null` requests the gateway default.
+If that default exceeds a non-admin manager's inherited request priority,
+the request returns `403`; the manager must explicitly choose a priority
+within their ceiling. Administrators may use the default or choose any
+priority. The bearer uses the gateway default when its override is unset.
 
 `PUT /api/v0/admin/backends` accepts `priority` alongside the existing backend
 fields. Saving applies the topology immediately. Modes:

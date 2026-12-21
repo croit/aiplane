@@ -8,6 +8,7 @@
 	import PrioritySelect from '#lib/components/PrioritySelect.svelte';
 	import { canChoosePriority, type Priority } from '#lib/priority.js';
 	import TokenSetupGuides from '#lib/components/tokens/TokenSetupGuides.svelte';
+	import TokenSecret from '#lib/components/tokens/TokenSecret.svelte';
 	import { t } from '#lib/i18n.svelte.js';
 	import { selectedTokenTab } from '#lib/tokens-tabs.js';
 	import type { ManagedToken, NewQuota, TokenManagementDetails } from '#lib/tokens.js';
@@ -117,12 +118,7 @@
 				<h2 class="card-title text-base"><span class="text-success">✓</span>{t('tokens-minted-heading')}</h2>
 				<button type="button" class="btn btn-ghost btn-sm btn-square" onclick={() => (minted = null)} aria-label={t('tokens-panel-close')} title={t('tokens-panel-close')}>×</button>
 			</div>
-			<p class="text-sm text-base-content/70">{t('tokens-minted-copy-warning')}</p>
-			<div class="flex flex-col items-start gap-2 sm:flex-row sm:items-start">
-				<pre class="m-0 w-full min-w-0 flex-1 select-all whitespace-pre-wrap break-all rounded-box border border-base-300 bg-base-100 p-3 font-mono text-xs">{minted.plaintext}</pre>
-				<button type="button" class="btn btn-sm shrink-0" onclick={() => navigator.clipboard?.writeText(minted?.plaintext ?? '')} aria-label={t('tokens-copy-aria')}>{t('webhooks-copy')}</button>
-			</div>
-			<p class="mb-0 mt-3 text-xs text-base-content/60">{t('tokens-minted-name', { name: minted.name })}</p>
+			<TokenSecret token={minted} />
 		</div></section>
 	{/if}
 

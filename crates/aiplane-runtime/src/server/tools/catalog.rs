@@ -285,6 +285,11 @@ pub fn is_hidden(tool_id: &str) -> bool {
     HIDDEN.contains(&tool_id)
 }
 
+/// A tool a system bearer can use if it is granted.
+pub fn system_bearer_tool(tool_id: &str) -> bool {
+    tool_id != BOOTSTRAP_TOOL_ID && !requires_chat_session(tool_id) && !acts_for_person(tool_id)
+}
+
 /// Tools that only work inside a chat session — their `run` hard-fails
 /// (`"… only available inside a chat session"`) off the chat path because
 /// there is no assistant turn / conversation to attach their output to:
@@ -333,10 +338,22 @@ pub fn requires_chat_session(tool_id: &str) -> bool {
         || tool_id == "delete_scheduled_action"
 }
 
+/// Tools that need a person behind a standalone call. Memory needs a user
+/// store unless an agent run supplies its own. Notifications and location use
+/// the person's devices and profile. Browser control and screenshots use the
+/// person's paired browser. Scheduled actions are created, listed and deleted
+/// under the person's identity.
+pub fn acts_for_person(tool_id: &str) -> bool {
+    MEMORY_TOOL_IDS.contains(&tool_id)
+        || SCHEDULE_IDS.contains(&tool_id)
+        || matches!(
+            tool_id,
+            "notify_user" | "get_user_location" | "browser_control" | "show_screenshot"
+        )
+}
+
 /// The toggle keys that govern at least one tool a `/v1` caller can use —
-/// what an API token's tool panel may offer. A key whose every tool is
-/// [`requires_chat_session`] is a switch that never does anything for a token,
-/// because the proxy path drops those ids before the token's choice is read.
+/// what an API token's tool panel may offer.
 pub fn api_keys<'a>(tool_ids: impl IntoIterator<Item = &'a str>) -> HashSet<String> {
     tool_ids
         .into_iter()
@@ -1035,11 +1052,48 @@ mod tests {
     }
 
     #[test]
+    fn a_system_bearer_only_uses_sessionless_non_person_tools() {
+        for id in ["remember", "list_attachments", BOOTSTRAP_TOOL_ID] {
+            assert!(!system_bearer_tool(id), "{id}");
+        }
+        assert!(system_bearer_tool("get_current_timestamp"));
+    }
+
+    #[test]
     fn personal_forward_request_is_excluded_from_stateless_tools() {
         assert!(requires_chat_session("forward_request"));
         let keys = api_keys(["forward_request", "get_current_timestamp"]);
         assert!(!keys.contains("forward_request"));
         assert!(keys.contains("get_current_timestamp"));
+    }
+
+    #[test]
+    fn person_tools_are_distinct_from_tools_that_only_need_a_chat_session() {
+        for id in [
+            "remember",
+            "recall",
+            "update_memory",
+            "forget",
+            "notify_user",
+            "get_user_location",
+            "browser_control",
+            "show_screenshot",
+            "schedule_action",
+            "list_scheduled_actions",
+            "delete_scheduled_action",
+        ] {
+            assert!(acts_for_person(id), "{id}");
+        }
+        for id in [
+            "get_current_timestamp",
+            "run_in_sandbox",
+            "browse_page",
+            "list_attachments",
+            "read_skill",
+        ] {
+            assert!(!acts_for_person(id), "{id}");
+        }
+        assert!(!requires_chat_session("list_scheduled_actions"));
     }
 
     #[test]

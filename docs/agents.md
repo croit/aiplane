@@ -79,8 +79,9 @@ is a bug, even if it works.
 
 Agents run as **named system principals**, never on a user's token. A new
 principal has **no rights**: tools, connectors, skills, RAG collections and
-models are granted one by one, and nothing company-wide is inherited. Only
-holders of the agent-management permission create or configure principals.
+models are granted one by one, and nothing company-wide is inherited.
+Agent principals require agent management; standalone system principals
+require system-token management.
 Sub-agents are agents, each its own principal with its own grants. A visitor
 is not a principal.
 
@@ -126,22 +127,28 @@ CREATE TABLE principal_grants (
     PRIMARY KEY (principal_id, kind, ref)
 ) STRICT;
 
-CREATE TABLE system_tokens (                 -- the standalone use: CI, integrations, A2A callers
+CREATE TABLE system_tokens (                 -- bearer credentials for system principals
     id           TEXT PRIMARY KEY NOT NULL,
     principal_id TEXT NOT NULL REFERENCES system_principals(id) ON DELETE CASCADE,
     name         TEXT NOT NULL,
     hash         TEXT NOT NULL UNIQUE,       -- SHA-256 of the bearer, like tokens.hash
-    created_by   TEXT NOT NULL,              -- the minter: caps the token (auth.md)
+    created_by   TEXT NOT NULL,              -- the minter; caps agent tokens only (auth.md)
     created_at   TEXT NOT NULL,
     last_used_at TEXT,
     expires_at   TEXT NOT NULL,
-    revoked_at   TEXT
+    revoked_at   TEXT,
+    priority     TEXT CHECK (priority IN ('low', 'medium', 'high')),
+    tools_enabled INTEGER NOT NULL DEFAULT 1 CHECK (tools_enabled IN (0, 1))
 ) STRICT;
 
 ALTER TABLE gateway_groups ADD COLUMN can_manage_agents INTEGER NOT NULL DEFAULT 0;
 ```
 
-All agent tables are in the one migration `0077_agent_builder.sql`;
+The original agent tables are in migration `0077_agent_builder.sql`;
+`0099_system_tokens.sql` adds the system-token priority, management flag,
+master tool switch and `system_token_tool_prefs`. Preference rows use
+the same capability keys and stored modes as personal tokens and are deleted
+with their system token.
 `crates/aiplane-core/migrations/README.md` explains why migrations run with
 foreign keys off (seven tables cascade from `chat_sessions`).
 
@@ -149,12 +156,20 @@ foreign keys off (seven tables cascade from `chat_sessions`).
   `gwk_`. `require_bearer` routes by prefix, so a user-token lookup can never
   return a principal and the other way round. Token handling, the minter cap
   and the management routes are in [`auth.md`](auth.md#system-principals-and-gws_-tokens).
+  A system token's optional request priority applies to its bearer requests
+  when priority is enabled. An unset override uses the gateway default.
+  New system tokens start with the master tool switch On; personal tokens
+  default to Off. Per-token states narrow the bearer offer.
 - **`can_manage_agents`** works like `is_admin` on a gateway group: a column,
   checked by `Resolver::can_manage_agents(role_ids)`. `is_admin` implies it.
   `GET /api/v0/me` reports it, and the SPA shows the Agents section only
   when it is true. Operators set it per group with the *Agent manager* switch
   on `/admin/groups` (`PUT /api/v0/admin/groups`, `can_manage_agents`; a body
   that omits the field leaves it unchanged). An admin group shows it held.
+- **`can_manage_system_tokens`** is an independent group permission for
+  standalone principals. Admins hold it; other groups default to off.
+  The *System token manager* switch on `/admin/groups` sets it, and
+  `GET /api/v0/me` reports the resolved permission.
 
 ### Grants
 
@@ -170,15 +185,17 @@ What each grant kind unlocks, and what it does not, is the table in
   the resource.
 - **Grants persist.** After the grant is written it belongs to the principal
   and is never re-derived from the manager, so it survives the manager losing
-  rights. A `gws_` token a non-admin minted carries only what the minter
-  holds at each request ([`auth.md`](auth.md#management-api)).
+  rights. A non-admin's `gws_` token for an agent principal carries only
+  what the minter holds at each request. A standalone token uses the
+  principal's current grants, with the minter recorded for traceability
+  ([`auth.md`](auth.md#management-api)).
 - **Grants are not versioned.** They belong to the principal, not to a spec
   version. A live spec that names a tool whose grant was revoked hits default
   deny at run time: the tool is not offered and a call to it is refused as
   `not_granted`.
-- **Who manages a principal.** An agent's principal: whoever holds a share on
-  the agent ([Shares](#shares)). Any other principal: its creator
-  (`created_by`) and admins; another manager gets 404. Issuing a token takes
+- **Who manages a principal.** An agent's principal: agent managers with
+  the required share ([Shares](#shares)). A standalone principal: its creator
+  with `can_manage_system_tokens`, and admins; another manager gets 404. Issuing a token takes
   the cap for every grant at once (`403 token_exceeds_manager`), because the
   token hands them all out.
 - **Every grant change is audited** in the activity log's agent chain, with
@@ -213,7 +230,7 @@ asks the principal.
 
 | Subsystem | `Principal::User` | `Principal::System` |
 |---|---|---|
-| Tool offer (`AppState::allowed_tools_for_*`) | groups ∩ registry, per-conversation narrowing | `grants[tool]` ∩ registry, plus a run's synthetic tools ([`agent-runs.md`](agent-runs.md#synthetic-tools)). No `enable_tools` bootstrap and no `"*"` |
+| Tool offer (`AppState::allowed_tools_for_*`) | groups ∩ registry, per-conversation narrowing | `grants[tool]` ∩ registry, plus a run's synthetic tools ([`agent-runs.md`](agent-runs.md#synthetic-tools)). Bearers apply the master switch and token states, and omit tools that need a chat session or a person. No `enable_tools` bootstrap and no `"*"` |
 | Skills (`allowed_skills_for`, `read_skill`) | groups plus overlay | `grants[skill]` only |
 | MCP (`McpManager::layer_for_user`) | the user's connected per-user connectors plus global ones | `grants[connector]`, restricted to connectors with scope `global` or `agent`. `user_mcp` is never read |
 | RAG collections | `resource_allowed` | `grants[rag_collection]`. An empty `allowed_groups` does **not** count |
@@ -467,11 +484,11 @@ stays, and `POST …/grants` answers `{added, widened}` (`201` when new, `200`
 otherwise, `widened` when it reaches more pools). Taking a pool away is a
 revoke and a new grant.
 
-**A token narrows it again.** A `gws_` token minted by a non-admin carries
+**An agent token narrows it again.** An agent's `gws_` token minted by a non-admin carries
 each model grant only through the pools of the model's kind its minter may
 use *now*, intersected with the grant's (`grant_holding::capped_to_minter`);
 an empty intersection drops the grant. An admin's token keeps the grant's
-pools.
+pools. A standalone principal's token always uses its recorded grant pools.
 
 **Access** (`PoolAccess::granted_models`). A system principal's access is
 its `model` grants, each with its pools: the grant replaces the pools' group

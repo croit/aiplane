@@ -179,6 +179,7 @@
 		['nav-scheduled', '/scheduled', 'clock'],
 		['nav-webhooks', '/webhooks', 'send'],
 		['nav-agents', '/agents', 'cpu'],
+		['system-tokens-heading', '/system-tokens', 'shield'],
 		['organizations-heading', '/organizations', 'users'],
 		['nav-tools', '/tools', 'sliders']
 	];
@@ -205,6 +206,7 @@
 		visibleNavLinks(workspaceLinks, features).filter(
 			([, path]) =>
 				(path !== '/agents' || me.value?.can_manage_agents || me.value?.can_manage_personal_agents) &&
+				(path !== '/system-tokens' || me.value?.can_manage_system_tokens) &&
 				(path !== '/organizations' || organizationsAvailable) &&
 				(path !== '/inbox' || inboxShown(inboxLive, isActive('/inbox')))
 		)

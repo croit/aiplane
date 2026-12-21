@@ -425,16 +425,17 @@ down.
 ### System principals
 
 A `gws_` token resolves to a **system principal** ([`agents.md`](agents.md#principals)), and
-none of the above applies to it. It holds exactly the rows in
-`principal_grants`, one resource each:
+none of the above applies to it. A standalone principal uses its current
+`principal_grants`; an agent's token also applies the minter cap. Each row
+grants one resource:
 
 | Grant kind | What it unlocks | What it does *not* get |
 |---|---|---|
-| `tool` | that registry tool (or loaded `comfyui_<id>` workflow) | default groups, `*`, the `enable_tools` bootstrap, anything `requires_chat_session` |
+| `tool` | that registry tool (or loaded `comfyui_<id>` workflow) when available to a bearer | default groups, `*`, the `enable_tools` bootstrap, tools requiring a chat session or a person |
 | `connector` | every tool of that **global** or **agent** connector | per-user connectors — `user_mcp` is never read, so no person's OAuth connection is reachable; connector `allowed_groups` does not apply (for an `agent` connector it decides who may grant it) |
 | `skill` | that global skill | anyone's private skills |
 | `rag_collection` | that collection, by id | collections with empty `allowed_groups` ("open to everyone" means everyone *person*) |
-| `model` | that model, by the name the chat picker shows: a model id, a backend alias (and what it resolves to), or an automatic-route alias (which also reaches the route's candidates, fallback and selector) — only through the pools the grant records: every pool of the model's kind the granting manager could use, every serving pool for an admin's grant; a regrant only widens them, and a non-admin's token narrows them to its minter's pools. The caller must name a granted name itself: a granted alias authorises its target only when the gateway resolves the alias ([`agents.md`](agents.md#models)). Any kind a request routes by name can be granted — chat, transcription, speech, image, embedding, rerank, System One; OCR models cannot | any other model, open pools included; a pool the granting manager could not use; `is_admin` bypass. No grant, no model |
+| `model` | that model, by the name the chat picker shows: a model id, a backend alias (and what it resolves to), or an automatic-route alias (which also reaches the route's candidates, fallback and selector) — only through the pools the grant records: every pool of the model's kind the granting manager could use, every serving pool for an admin's grant; a regrant only widens them, and a non-admin's agent token narrows them to its minter's pools. The caller must name a granted name itself: a granted alias authorises its target only when the gateway resolves the alias ([`agents.md`](agents.md#models)). Any kind a request routes by name can be granted — chat, transcription, speech, image, embedding, rerank, System One; OCR models cannot | any other model, open pools included; a pool the granting manager could not use; `is_admin` bypass. No grant, no model |
 | `a2a_caller` | calling that agent (ref: its id) over A2A, `/a2a/agents/{id}` ([`agent-a2a.md`](agent-a2a.md#serving-an-agent-over-a2a)) | anything of the agent's own: the task runs as the agent's principal, with the agent's grants, never the caller's |
 | `a2a_agent` | handing a route's task to that external A2A agent (ref: its agent card URL); only an admin can grant it ([`agent-a2a.md`](agent-a2a.md#external-agents-as-route-targets)) | any other card URL, or an endpoint or token URL outside the card URL's origin |
 
@@ -443,18 +444,37 @@ The principal-aware entry points on `AppState` are
 `pool_access_for_principal`, `mcp_layer_for` and `mcp_grant_for_principal`;
 `Resolver::principal_resource_allowed` / `principal_skills` do the same for
 tools that check a resource themselves (`rag_*`, `read_skill`). On the `/v1`
-path every granted tool is offered directly — there are no token tool prefs and
-no Auto disclosure for a principal; the grants are the whole policy.
+path the token's master switch must be On for any gateway tools to be
+offered. It defaults to On for system tokens and Off for personal tokens.
+The token's capability states narrow its granted tools, connector
+families, and skills: an omitted state or On offers the capability
+immediately, Off removes it, and Auto discloses it through
+`search_gateway_tools`. The skill loader is offered immediately if any
+granted skill is On, or through search if any is Auto and none is On.
+It can load only granted skills whose state is On or Auto.
 
-The same holds for a headless run as a principal (`headless::drive` with
-`Principal::System`, the agent path): its offer is its grants, and a call to a
-registered tool outside them is answered with a `not granted` refusal instead
+For standalone principals, the grantable tool set is the manager's grantable
+tools filtered by the same `system_bearer_tool` rule that governs `gws_` bearer
+requests. It excludes person tools (such as memory and notifications), tools
+that need a live chat session (such as canvas documents and attachment tools),
+and the `enable_tools` bootstrap. A grouped catalog entry appears only when it
+contains a grantable, bearer-usable ID and offers only those IDs. Agents still
+have their own grantable catalog for agent runs.
+
+Setting a system token's [request priority](auth.md#management-api) affects
+scheduling only; the same principal grants bound its tools and models.
+
+For a headless run as a principal (`headless::drive` with
+`Principal::System`, the agent path), the offer comes from the principal's
+grants. A call to a registered tool outside them receives a `not granted` refusal instead
 of the chat path's auto-enable. Inside an agent run every call's decision is
 also written to `agent_audit` with the call chain
 ([`agent-runs.md`](agent-runs.md#the-call-chain)).
 
-**Who may grant.** Users whose groups have `can_manage_agents` (admin implies
-it), through `/api/v0/system-principals/*`. A grant is refused unless the
+**Who may grant.** Agent managers with a write share on the agent, or
+standalone principal creators with `can_manage_system_tokens`, through
+`/api/v0/system-principals/*`. Administrators hold both permissions.
+A grant is refused unless the
 manager holds the resource *at that moment*, checked with the rule that decides
 their own access (`allowed_tools` + ComfyUI expansion, connector
 `allowed_groups` + MCP grant, `allowed_skills`, `resource_allowed`, and for a
@@ -468,8 +488,8 @@ change is written to `agent_audit` in the same transaction.
 
 On `POST /v1/chat/completions`, `/v1/responses` and `/v1/messages`:
 
-1. Compute the caller's allowed set (roles → ids → resolvable in the
-   `ToolSource`).
+1. Compute the caller's allowed set from their roles and connections or from
+   the system principal's grants, retaining tools resolvable in the `ToolSource`.
 2. Drop anything `requires_chat_session` — the proxy paths have no chat turn,
    so advertising those would hand the model a guaranteed error rather than a
    completion. It is a single source of truth precisely so the advertise filter
@@ -479,8 +499,8 @@ On `POST /v1/chat/completions`, `/v1/responses` and `/v1/messages`:
    advertised immediately. **Auto** is reachable through the small
    `search_gateway_tools` definition; a matching search exposes at most five
    schemas in the next model round. The search and all tools it activates are
-   confined to the token's RBAC and per-user grants. A token with its master
-   switch off takes the byte-dumb path.
+   confined to the token's underlying user or principal grants. With the
+   master switch Off, no gateway tools are injected.
 4. If the request body already carries `tools`, **union** with the offered set,
    de-duped by `function.name`. Client-supplied tools are never executed here —
    they round-trip to the client like normal OpenAI tools, so gateway tools and

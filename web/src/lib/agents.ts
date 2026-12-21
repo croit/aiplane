@@ -13,8 +13,10 @@ import type { ActivityPage, Verification } from './agent-activity.ts';
 import type { Answer, HandoffContext } from './suspension.ts';
 import type { AgentAnalytics } from './agent-analytics.ts';
 import type { CaseBody, TestCase, TestRun, TestsListing } from './agent-tests.ts';
-import { ApiError, request, type ApiIssue, type CapabilityItem } from './api.ts';
+import { ApiError, request, type ApiIssue, type AuditEntry, type CapabilityItem, type Grant, type GrantKind } from './api.ts';
 import type { ChatModelOption } from './model-option.ts';
+
+export type { AuditEntry, Grant, GrantKind } from './api.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- a spec is open-ended JSON */
 export type Spec = Record<string, any>;
@@ -105,14 +107,10 @@ export interface TestMessageStarted {
 	agent_version: number;
 }
 
-export interface Grant {
-	kind: GrantKind;
-	ref: string;
-	granted_by: string;
-	granted_at: string;
+export function grantorLabel(grant: Pick<Grant, 'granted_by_name' | 'granted_by_email'>, unknown: string): string {
+	return grant.granted_by_name?.trim() || grant.granted_by_email?.trim() || unknown;
 }
 
-export type GrantKind = 'model' | 'tool' | 'connector' | 'skill' | 'rag_collection';
 export const GRANT_KINDS: GrantKind[] = ['model', 'tool', 'connector', 'skill', 'rag_collection'];
 
 /** `respond` answers the agent's inbox items and needs no agent-management permission; `read` and `write` include it and need it. */
@@ -189,13 +187,6 @@ export interface NewChannel {
 	url: string;
 	details: boolean;
 	lang: string;
-}
-
-export interface AuditEntry {
-	kind: string;
-	actor_id: string | null;
-	detail: unknown;
-	created_at: string;
 }
 
 export interface AgentDetail extends AgentSummary {

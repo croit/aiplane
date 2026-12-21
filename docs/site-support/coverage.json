@@ -165,6 +165,10 @@
       "documentation": "getting-started.md"
     },
     {
+      "source": "web/src/routes/system-tokens/+page.svelte",
+      "documentation": "guide/account-and-usage.md"
+    },
+    {
       "source": "web/src/routes/tools/+page.svelte",
       "documentation": "guide/tools-and-integrations.md"
     },

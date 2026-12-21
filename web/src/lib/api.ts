@@ -12,6 +12,30 @@
  */
 import { detect } from './locale.ts';
 
+export type GrantKind = 'model' | 'tool' | 'connector' | 'skill' | 'rag_collection';
+
+export interface Grant {
+	kind: GrantKind;
+	ref: string;
+	granted_by: string;
+	granted_by_name: string | null;
+	granted_by_email: string | null;
+	granted_at: string;
+}
+
+export interface AuditEntry {
+	kind: string;
+	actor_id: string | null;
+	detail: unknown;
+	created_at: string;
+}
+
+export interface PrincipalAuditEntry extends AuditEntry {
+	actor_name: string | null;
+	actor_email: string | null;
+	chain: unknown;
+}
+
 export type AgentBrowserInput =
 	| { kind: 'click'; x: number; y: number }
 	| { kind: 'key'; key: string }
@@ -78,6 +102,7 @@ export interface Me {
 	/** May build agents; the Agents section is shown only when true. */
 	can_manage_agents?: boolean;
 	can_manage_personal_agents: boolean;
+	can_manage_system_tokens: boolean;
 	/** May use the persistent agent environment; the toggle is shown only when true. */
 	can_use_agent_environment: boolean;
 }
@@ -166,6 +191,11 @@ export interface DeleteResponse {
 export interface UpdateTokenToolsRequest {
 	tools_enabled: boolean;
 	tool_states: Record<string, 'on' | 'auto' | 'off'>;
+}
+
+export interface SystemTokenToolsView extends UpdateTokenToolsRequest {
+	ok: boolean;
+	capabilities: Omit<ChatCapability, 'state'>[];
 }
 
 export class ApiError extends Error {

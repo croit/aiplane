@@ -7,13 +7,14 @@
 	/** `showTrigger: false` is for a caller that opens the picker itself
 	 *  through `show()` — from inside another dialog, whose box would
 	 *  otherwise contain and restyle this full-screen one. */
-	let { capabilities, onset, triggerLabel = null, dialogId = 'tool-selector-title', showActive = true, showTrigger = true }: {
+	let { capabilities, onset, triggerLabel = null, dialogId = 'tool-selector-title', showActive = true, showTrigger = true, autoTip = t('chat-render-state-auto-tip') }: {
 		capabilities: ChatCapability[];
 		onset: (capability: ChatCapability, state: ChatCapability['state']) => Promise<void>;
 		triggerLabel?: string | null;
 		dialogId?: string;
 		showActive?: boolean;
 		showTrigger?: boolean;
+		autoTip?: string;
 	} = $props();
 
 	export function show() {
@@ -99,7 +100,7 @@
 		{#if rows.some((row) => row.can_disable)}
 			<button type="button" class="btn btn-sm join-item flex-1 sm:flex-none {selected === 'off' ? 'btn-active' : 'btn-ghost'}" title={t('chat-render-state-off-tip')} aria-label={t('chat-render-state-off-tip')} aria-pressed={selected === 'off'} disabled={busy} onclick={() => setMany(rows, 'off')}>{stateLabel('off')}</button>
 		{/if}
-		<button type="button" class="btn btn-sm join-item flex-1 sm:flex-none {selected === 'auto' ? 'btn-active' : 'btn-ghost'}" title={t('chat-render-state-auto-tip')} aria-label={t('chat-render-state-auto-tip')} aria-pressed={selected === 'auto'} disabled={busy} onclick={() => setMany(rows, 'auto')}>{stateLabel('auto')}</button>
+		<button type="button" class="btn btn-sm join-item flex-1 sm:flex-none {selected === 'auto' ? 'btn-active' : 'btn-ghost'}" title={autoTip} aria-label={autoTip} aria-pressed={selected === 'auto'} disabled={busy} onclick={() => setMany(rows, 'auto')}>{stateLabel('auto')}</button>
 		<button type="button" class="btn btn-sm join-item flex-1 sm:flex-none {selected === 'on' ? 'btn-active' : 'btn-ghost'}" title={t('chat-render-state-on-tip')} aria-label={t('chat-render-state-on-tip')} aria-pressed={selected === 'on'} disabled={busy} onclick={() => setMany(rows, 'on')}>{stateLabel('on')}</button>
 	</div>
 {/snippet}

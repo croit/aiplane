@@ -455,7 +455,7 @@ const resources: AgentResources = {
 		item('skill', 'brand-voice', 'Brand voice', ['brand-voice'], [])
 	]
 };
-const grant = (kind: Grant['kind'], ref: string): Grant => ({ kind, ref, granted_by: 'admin', granted_at: '' });
+const grant = (kind: Grant['kind'], ref: string): Grant => ({ kind, ref, granted_by: 'admin', granted_by_name: null, granted_by_email: null, granted_at: '' });
 
 test('ability cards: what the manager may grant, and what the agent has that they may not', () => {
 	const spec: Spec = { main: { tools: ['search_web', 'mcp__erp__invoices', 'netcheck'], skills: ['secret-skill'] } };

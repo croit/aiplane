@@ -277,6 +277,13 @@ The editor saves through `PUT /api/v0/tokens/{id}/priority`, keeps failed drafts
 open with a localized error, and refreshes the card after saving. Inheritance
 uses the owner's groups and system default. Administrators can choose any class.
 
+**Workspace → System tokens** (`/system-tokens`) appears when `/api/v0/me`
+reports `can_manage_system_tokens`. It filters the visible principals by
+`is_agent` and reads each standalone principal's grants, tokens and activity
+from its detail endpoint. Grant editing is limited to the target principal's
+grantable-resource catalog. Tool editing uses the system token's own eligible
+keys and saved states. Disabled principals remain visible without mutations.
+
 Long or data-driven choices use the shared `SearchableSelect` combobox instead
 of a native select. It searches labels, stored values, descriptions, keywords and
 badges; supports arrow keys, Enter and Escape; and bounds long result lists to

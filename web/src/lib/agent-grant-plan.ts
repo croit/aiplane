@@ -58,5 +58,5 @@ export function stageRevoke(
 /** The grants as they will be once the plan is carried out, for the steps to show. */
 export function plannedGrants(grants: Grant[], plan: GrantPlan): Grant[] {
 	const kept = grants.filter((g) => !plan.revoke.some((r) => same(r, g)));
-	return [...kept, ...plan.grant.map((r) => ({ ...r, granted_by: '', granted_at: '' }))];
+	return [...kept, ...plan.grant.map((r) => ({ ...r, granted_by: '', granted_by_name: null, granted_by_email: null, granted_at: '' }))];
 }

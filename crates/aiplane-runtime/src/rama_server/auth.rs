@@ -121,13 +121,11 @@ pub async fn require_bearer(
 /// A `gws_` bearer: looked up in `system_tokens` only, so it can never
 /// resolve to a person. The token and the principal's grants are read here,
 /// once per request, so a revocation, a disable or a removed grant takes
-/// effect on the next one; the cap at what the token's minter holds unless
-/// the minter is an admin is reused for a short while
-/// ([`capped_for_token`](crate::server::grant_holding::capped_for_token)):
-/// what it may use is exactly what is left.
+/// effect on the next one. Only agent principals use the request-time minter
+/// cap ([`capped_for_token`](crate::server::grant_holding::capped_for_token)).
 async fn require_system_bearer(state: &RamaState, bearer: &str) -> Result<UserCtx, AuthRefusal> {
     let hash = token::hash_system_bearer(bearer).ok_or_else(unauthorized)?;
-    let token_row =
+    let (token_row, is_agent) =
         aiplane_agents::db::system_principals::find_active_token_by_hash(&state.db, &hash)
             .await
             .map_err(|err| {
@@ -143,17 +141,21 @@ async fn require_system_bearer(state: &RamaState, bearer: &str) -> Result<UserCt
                 internal_error("system principal lookup failed")
             })?
             .ok_or_else(unauthorized)?;
-    let principal = crate::server::grant_holding::capped_for_token(
-        state,
-        &token_row.id,
-        principal,
-        &token_row.created_by,
-    )
-    .await
-    .map_err(|err| {
-        tracing::warn!(error = %err, "capping a system token at its minter's rights failed");
-        internal_error("system token minter lookup failed")
-    })?;
+    let principal = if is_agent {
+        crate::server::grant_holding::capped_for_token(
+            state,
+            &token_row.id,
+            principal,
+            &token_row.created_by,
+        )
+        .await
+        .map_err(|err| {
+            tracing::warn!(error = %err, "capping an agent token at its minter's rights failed");
+            internal_error("agent token minter lookup failed")
+        })?
+    } else {
+        principal
+    };
 
     if state.grant_caps.touch_due(&token_row.id) {
         let pool = state.db.clone();
@@ -167,17 +169,18 @@ async fn require_system_bearer(state: &RamaState, bearer: &str) -> Result<UserCt
         });
     }
 
+    let config = state.config();
     Ok(UserCtx {
-        priority: state
-            .config()
-            .gateway
-            .priority_enabled
-            .then_some(state.config().gateway.default_priority),
+        priority: config.gateway.priority_enabled.then(|| {
+            token_row
+                .priority
+                .unwrap_or(config.gateway.default_priority)
+        }),
         user_email: principal.name.clone(),
         principal: Principal::System(principal),
         token_id: token_row.id,
         token_name: token_row.name,
-        tools_enabled: true,
+        tools_enabled: token_row.tools_enabled,
         allowed_models: None,
     })
 }

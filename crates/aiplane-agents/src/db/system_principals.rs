@@ -17,7 +17,10 @@ use uuid::Uuid;
 
 use super::agent_audit::{self, AuditKind};
 use super::{DbError, Pool, WriteTx};
+use aiplane_core::server::db::gateway_groups::decode_priority;
+use aiplane_core::server::db::system_token_tool_prefs;
 use aiplane_core::server::principal::{GrantKind, GrantSet, SystemPrincipal};
+use aiplane_core::server::priority::Priority;
 
 const MAX_NAME_LEN: usize = 64;
 
@@ -54,6 +57,8 @@ pub struct SystemToken {
     pub last_used_at: Option<Timestamp>,
     pub expires_at: Timestamp,
     pub revoked_at: Option<Timestamp>,
+    pub priority: Option<Priority>,
+    pub tools_enabled: bool,
 }
 
 pub struct NewPrincipal<'a> {
@@ -108,13 +113,14 @@ fn map_token(row: &SqliteRow) -> Result<SystemToken, DbError> {
         last_used_at: super::parse_optional_ts(row.try_get("last_used_at")?, "last_used_at")?,
         expires_at: super::parse_ts(row.try_get("expires_at")?, "expires_at")?,
         revoked_at: super::parse_optional_ts(row.try_get("revoked_at")?, "revoked_at")?,
+        priority: decode_priority(row.try_get("priority")?)?,
+        tools_enabled: row.try_get("tools_enabled")?,
     })
 }
 
 pub(crate) const PRINCIPAL_COLS: &str =
     "id, name, display, description, created_by, created_at, disabled_at";
-const TOKEN_COLS: &str =
-    "id, principal_id, name, created_by, created_at, last_used_at, expires_at, revoked_at";
+const TOKEN_COLS: &str = "id, principal_id, name, created_by, created_at, last_used_at, expires_at, revoked_at, priority, tools_enabled";
 
 /// Create a principal with no grants. `Ok(None)` when the name is taken.
 pub async fn create(
@@ -504,19 +510,20 @@ fn active_principal(row: PrincipalRow, grants: Vec<GrantRow>) -> SystemPrincipal
     }
 }
 
-pub async fn insert_token(
-    pool: &Pool,
+pub async fn insert_token_in(
+    tx: &mut WriteTx,
     principal_id: &str,
     name: &str,
     hash: &str,
     expires_at: Timestamp,
     actor_id: &str,
+    priority: Option<Priority>,
 ) -> Result<SystemToken, DbError> {
     let id = Uuid::new_v4().to_string();
-    let mut tx = WriteTx::begin(pool).await?;
     sqlx::query(
-        "INSERT INTO system_tokens (id, principal_id, name, hash, created_by, created_at, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO system_tokens
+            (id, principal_id, name, hash, created_by, created_at, expires_at, priority)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(principal_id)
@@ -525,24 +532,24 @@ pub async fn insert_token(
     .bind(actor_id)
     .bind(Timestamp::now().to_string())
     .bind(expires_at.to_string())
-    .execute(&mut *tx)
+    .bind(priority.map(Priority::as_str))
+    .execute(&mut **tx)
     .await?;
     agent_audit::append(
-        &mut tx,
+        tx,
         agent_audit::NewEvent::new(
             AuditKind::TokenIssued,
             principal_id,
-            json!({ "token_id": id, "name": name }),
+            json!({ "token_id": id, "name": name, "priority": priority }),
         )
         .by(Some(actor_id)),
     )
     .await?;
-    tx.commit().await?;
     let row = sqlx::query(&format!(
         "SELECT {TOKEN_COLS} FROM system_tokens WHERE id = ?"
     ))
     .bind(&id)
-    .fetch_one(pool)
+    .fetch_one(&mut **tx)
     .await?;
     map_token(&row)
 }
@@ -557,15 +564,98 @@ pub async fn tokens(pool: &Pool, principal_id: &str) -> Result<Vec<SystemToken>,
     rows.iter().map(map_token).collect()
 }
 
+pub async fn set_token_priority_in(
+    tx: &mut WriteTx,
+    principal_id: &str,
+    token_id: &str,
+    priority: Option<Priority>,
+    actor_id: &str,
+) -> Result<bool, DbError> {
+    let changed = sqlx::query(
+        "UPDATE system_tokens SET priority = ?
+          WHERE principal_id = ? AND id = ? AND revoked_at IS NULL AND expires_at > ?",
+    )
+    .bind(priority.map(Priority::as_str))
+    .bind(principal_id)
+    .bind(token_id)
+    .bind(Timestamp::now().to_string())
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    if changed == 0 {
+        return Ok(false);
+    }
+    agent_audit::append(
+        tx,
+        agent_audit::NewEvent::new(
+            AuditKind::TokenPriorityUpdated,
+            principal_id,
+            json!({ "token_id": token_id, "priority": priority }),
+        )
+        .by(Some(actor_id)),
+    )
+    .await?;
+    Ok(true)
+}
+
+pub async fn token_tools_enabled_in(
+    tx: &mut WriteTx,
+    principal_id: &str,
+    token_id: &str,
+) -> Result<Option<bool>, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT tools_enabled FROM system_tokens WHERE principal_id = ? AND id = ?",
+    )
+    .bind(principal_id)
+    .bind(token_id)
+    .fetch_optional(&mut **tx)
+    .await?)
+}
+
+pub async fn set_token_tools_in(
+    tx: &mut WriteTx,
+    principal_id: &str,
+    token_id: &str,
+    enabled: bool,
+    states: &std::collections::HashMap<String, i64>,
+    actor_id: &str,
+) -> Result<bool, DbError> {
+    let changed = sqlx::query(
+        "UPDATE system_tokens SET tools_enabled = ?
+          WHERE principal_id = ? AND id = ? AND revoked_at IS NULL AND expires_at > ?",
+    )
+    .bind(enabled)
+    .bind(principal_id)
+    .bind(token_id)
+    .bind(Timestamp::now().to_string())
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    if changed == 0 {
+        return Ok(false);
+    }
+    system_token_tool_prefs::replace_in(tx, token_id, states).await?;
+    agent_audit::append(
+        tx,
+        agent_audit::NewEvent::new(
+            AuditKind::TokenToolsUpdated,
+            principal_id,
+            json!({ "token_id": token_id, "tools_enabled": enabled, "tool_states": states }),
+        )
+        .by(Some(actor_id)),
+    )
+    .await?;
+    Ok(true)
+}
+
 /// Revoke one of the principal's tokens. `Ok(false)` when no live token with
 /// that id belongs to it.
-pub async fn revoke_token(
-    pool: &Pool,
+pub async fn revoke_token_in(
+    tx: &mut WriteTx,
     principal_id: &str,
     token_id: &str,
     actor_id: &str,
 ) -> Result<bool, DbError> {
-    let mut tx = WriteTx::begin(pool).await?;
     let changed = sqlx::query(
         "UPDATE system_tokens SET revoked_at = ?
           WHERE id = ? AND principal_id = ? AND revoked_at IS NULL",
@@ -573,14 +663,14 @@ pub async fn revoke_token(
     .bind(Timestamp::now().to_string())
     .bind(token_id)
     .bind(principal_id)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?
     .rows_affected();
     if changed == 0 {
         return Ok(false);
     }
     agent_audit::append(
-        &mut tx,
+        tx,
         agent_audit::NewEvent::new(
             AuditKind::TokenRevoked,
             principal_id,
@@ -589,21 +679,23 @@ pub async fn revoke_token(
         .by(Some(actor_id)),
     )
     .await?;
-    tx.commit().await?;
     Ok(true)
 }
 
 /// The live token behind a bearer hash: not revoked, not expired, and owned
-/// by a principal that is not disabled.
+/// by a principal that is not disabled. Returns whether the principal is an
+/// agent in the same read as the token, for request-time authorization.
 pub async fn find_active_token_by_hash(
     pool: &Pool,
     hash: &str,
-) -> Result<Option<SystemToken>, DbError> {
+) -> Result<Option<(SystemToken, bool)>, DbError> {
     let row = sqlx::query(
         "SELECT t.id, t.principal_id, t.name, t.created_by, t.created_at, t.last_used_at,
-                t.expires_at, t.revoked_at
+                t.expires_at, t.revoked_at, t.priority, t.tools_enabled,
+                a.principal_id IS NOT NULL AS is_agent
            FROM system_tokens t
            JOIN system_principals p ON p.id = t.principal_id
+           LEFT JOIN agents a ON a.principal_id = p.id
           WHERE t.hash = ?
             AND t.revoked_at IS NULL
             AND t.expires_at > ?
@@ -613,7 +705,9 @@ pub async fn find_active_token_by_hash(
     .bind(Timestamp::now().to_string())
     .fetch_optional(pool)
     .await?;
-    row.as_ref().map(map_token).transpose()
+    row.as_ref()
+        .map(|row| Ok((map_token(row)?, row.try_get("is_agent")?)))
+        .transpose()
 }
 
 pub async fn touch_token(pool: &Pool, token_id: &str) -> Result<(), DbError> {
@@ -635,6 +729,41 @@ mod tests {
         aiplane_core::server::db::open(Path::new(":memory:"))
             .await
             .unwrap()
+    }
+
+    async fn insert_token(
+        pool: &Pool,
+        principal_id: &str,
+        name: &str,
+        hash: &str,
+        expires_at: Timestamp,
+        actor_id: &str,
+    ) -> Result<SystemToken, DbError> {
+        let mut tx = WriteTx::begin(pool).await?;
+        let token = insert_token_in(
+            &mut tx,
+            principal_id,
+            name,
+            hash,
+            expires_at,
+            actor_id,
+            None,
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(token)
+    }
+
+    async fn revoke_token(
+        pool: &Pool,
+        principal_id: &str,
+        token_id: &str,
+        actor_id: &str,
+    ) -> Result<bool, DbError> {
+        let mut tx = WriteTx::begin(pool).await?;
+        let revoked = revoke_token_in(&mut tx, principal_id, token_id, actor_id).await?;
+        tx.commit().await?;
+        Ok(revoked)
     }
 
     async fn principal(pool: &Pool, name: &str) -> PrincipalRow {
@@ -870,12 +999,13 @@ mod tests {
         let t = insert_token(&pool, &p.id, "pipeline", &hash, in_days(30), "admin")
             .await
             .unwrap();
-        let found = find_active_token_by_hash(&pool, &hash)
+        let (found, is_agent) = find_active_token_by_hash(&pool, &hash)
             .await
             .unwrap()
             .unwrap();
         assert_eq!(found.id, t.id);
         assert_eq!(found.principal_id, p.id);
+        assert!(!is_agent);
 
         assert!(revoke_token(&pool, &p.id, &t.id, "admin").await.unwrap());
         assert!(
@@ -885,6 +1015,103 @@ mod tests {
                 .is_none()
         );
         assert!(!revoke_token(&pool, &p.id, &t.id, "admin").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn token_priority_is_saved_and_audited_only_on_its_own_principal() {
+        let pool = pool().await;
+        let principal = principal(&pool, "ci").await;
+        let (_, hash) = token::mint_system();
+        let mut tx = WriteTx::begin(&pool).await.unwrap();
+        let token = insert_token_in(
+            &mut tx,
+            &principal.id,
+            "pipeline",
+            &hash,
+            in_days(30),
+            "admin",
+            Some(Priority::High),
+        )
+        .await
+        .unwrap();
+        assert_eq!(token.priority, Some(Priority::High));
+        assert!(
+            !set_token_priority_in(&mut tx, "different-principal", &token.id, None, "admin")
+                .await
+                .unwrap()
+        );
+        assert!(
+            set_token_priority_in(&mut tx, &principal.id, &token.id, None, "admin")
+                .await
+                .unwrap()
+        );
+        tx.commit().await.unwrap();
+        let (found, _) = find_active_token_by_hash(&pool, &hash)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.priority, None);
+        let audit = agent_audit::for_principal(&pool, &principal.id)
+            .await
+            .unwrap();
+        assert_eq!(
+            audit
+                .iter()
+                .filter(|e| e.kind == "token_priority_updated")
+                .count(),
+            1
+        );
+        assert_eq!(audit[0].actor_id.as_deref(), Some("admin"));
+        assert_eq!(
+            audit[0].detail,
+            json!({"token_id": token.id, "priority": null})
+        );
+    }
+
+    #[tokio::test]
+    async fn token_tool_switch_and_states_are_saved_together_for_the_token_owner() {
+        let pool = pool().await;
+        let p = principal(&pool, "ci").await;
+        let (_, hash) = token::mint_system();
+        let token = insert_token(&pool, &p.id, "pipeline", &hash, in_days(30), "admin")
+            .await
+            .unwrap();
+        let states = std::collections::HashMap::from([("example".into(), 2)]);
+        let mut tx = WriteTx::begin(&pool).await.unwrap();
+        assert_eq!(
+            token_tools_enabled_in(&mut tx, &p.id, &token.id)
+                .await
+                .unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            token_tools_enabled_in(&mut tx, "other", &token.id)
+                .await
+                .unwrap(),
+            None
+        );
+        assert!(
+            !set_token_tools_in(&mut tx, "other", &token.id, false, &states, "admin")
+                .await
+                .unwrap()
+        );
+        assert!(
+            set_token_tools_in(&mut tx, &p.id, &token.id, false, &states, "admin")
+                .await
+                .unwrap()
+        );
+        tx.commit().await.unwrap();
+        let (found, _) = find_active_token_by_hash(&pool, &hash)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!found.tools_enabled);
+        assert_eq!(
+            system_token_tool_prefs::states_for_token(&pool, &token.id)
+                .await
+                .unwrap(),
+            states
+        );
     }
 
     #[tokio::test]
