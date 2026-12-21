@@ -23,7 +23,9 @@ async fn upgrade_defaults_extra_headers_to_an_empty_object() {
         .unwrap();
     let migrations = sqlx::migrate!("./migrations");
     for migration in migrations.iter().filter(|migration| migration.version < 83) {
-        pool.execute(sqlx::raw_sql(&migration.sql)).await.unwrap();
+        pool.execute(sqlx::raw_sql(migration.sql.clone()))
+            .await
+            .unwrap();
     }
     pool.execute(
         "INSERT INTO backends(name, base_url, weight, max_inflight, health_path, supports_edit, enabled, priority, created_at, updated_at)
@@ -33,15 +35,22 @@ async fn upgrade_defaults_extra_headers_to_an_empty_object() {
     .await
     .unwrap();
     pool.execute(sqlx::raw_sql(
-        &migrations.iter().find(|m| m.version == 83).unwrap().sql,
+        migrations
+            .iter()
+            .find(|m| m.version == 83)
+            .unwrap()
+            .sql
+            .clone(),
     ))
     .await
     .unwrap();
     for name in ["ollama", "anthropic"] {
-        let row = sqlx::query(&format!("SELECT * FROM backends WHERE name='{name}'"))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT * FROM backends WHERE name='{name}'"
+        )))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         assert_eq!(row.get::<String, _>("extra_headers"), "{}");
         assert_eq!(row.get::<String, _>("base_url"), {
             if name == "ollama" {

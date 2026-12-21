@@ -57,7 +57,7 @@ async fn run_event(pool: &Pool, chain: &RunChain, kind: AuditKind, detail: Value
 
 async fn chain_rows(pool: &Pool, key: &str) -> Vec<StoredEvent> {
     let sql = format!("SELECT {COLUMNS} FROM agent_audit WHERE chain_key = ? ORDER BY seq");
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe(&*sql))
         .bind(key)
         .fetch_all(pool)
         .await
@@ -435,7 +435,7 @@ async fn the_head_and_the_sweep_never_read_a_row_behind_its_payload() {
     let pool = memory().await;
     for sql in [HEAD_SQL, SWEEP_SQL] {
         let plan: Vec<(i64, i64, i64, String)> =
-            sqlx::query_as(&format!("EXPLAIN QUERY PLAN {sql}"))
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
                 .bind("x")
                 .fetch_all(&pool)
                 .await
@@ -455,7 +455,7 @@ fn keyed(seed: u8) -> Vec<ActivityKey> {
 async fn row_of(pool: &Pool, key: &str, seq: i64) -> StoredEvent {
     let sql = format!("SELECT {COLUMNS} FROM agent_audit WHERE chain_key = ? AND seq = ?");
     stored(
-        &sqlx::query(&sql)
+        &sqlx::query(sqlx::AssertSqlSafe(&*sql))
             .bind(key)
             .bind(seq)
             .fetch_one(pool)

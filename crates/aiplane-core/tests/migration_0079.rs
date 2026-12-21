@@ -27,7 +27,7 @@ async fn db_before_0079() -> SqlitePool {
         if m.version >= 79 {
             continue;
         }
-        pool.execute(sqlx::raw_sql(&m.sql))
+        pool.execute(sqlx::raw_sql(m.sql.clone()))
             .await
             .unwrap_or_else(|e| panic!("migration {} failed: {e}", m.version));
     }
@@ -40,7 +40,7 @@ async fn apply_0079(pool: &SqlitePool) {
         .find(|m| m.version == 79)
         .expect("migration 0079 exists")
         .clone();
-    pool.execute(sqlx::raw_sql(&m.sql))
+    pool.execute(sqlx::raw_sql(m.sql.clone()))
         .await
         .expect("0079 applies");
 }

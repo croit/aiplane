@@ -20,7 +20,9 @@ async fn existing_groups_tokens_and_backends_inherit_priority_without_data_loss(
         .iter()
         .filter(|m| m.version < 80)
     {
-        pool.execute(sqlx::raw_sql(&migration.sql)).await.unwrap();
+        pool.execute(sqlx::raw_sql(migration.sql.clone()))
+            .await
+            .unwrap();
     }
     pool.execute(sqlx::raw_sql(r#"
         INSERT INTO users(id,email,created_at,updated_at) VALUES ('u','u@example.com','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
@@ -33,18 +35,22 @@ async fn existing_groups_tokens_and_backends_inherit_priority_without_data_loss(
         .find(|m| m.version == 80)
         .unwrap()
         .clone();
-    pool.execute(sqlx::raw_sql(&migration.sql)).await.unwrap();
+    pool.execute(sqlx::raw_sql(migration.sql.clone()))
+        .await
+        .unwrap();
     for (table, identity) in [("tokens", "name"), ("gateway_groups", "description")] {
-        let row = sqlx::query(&format!("SELECT {identity}, priority FROM {table}"))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {identity}, priority FROM {table}"
+        )))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         assert!(row.get::<Option<String>, _>("priority").is_none());
         assert!(!row.get::<String, _>(identity).is_empty());
         assert!(
-            pool.execute(sqlx::raw_sql(&format!(
+            pool.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
                 "UPDATE {table} SET priority = 'urgent'"
-            )))
+            ))))
             .await
             .is_err()
         );

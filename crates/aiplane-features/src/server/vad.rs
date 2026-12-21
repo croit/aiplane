@@ -111,7 +111,7 @@ pub fn trim_silence(audio: &[u8]) -> Option<Trimmed> {
     for i in 0..frame_count {
         let start = i * FRAME_SAMPLES;
         let frame = &pcm[start..start + FRAME_SAMPLES];
-        let score = detector.predict_i16(frame);
+        let score = detector.predict(frame).as_f32();
         speech.push(score >= SPEECH_THRESHOLD);
     }
 

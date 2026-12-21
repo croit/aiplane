@@ -945,7 +945,10 @@ pub async fn for_principal(pool: &Pool, principal_id: &str) -> Result<Vec<AuditE
                 .filter(|k| k.is_content() || k.is_user_management())
         )
     );
-    let rows = sqlx::query(&sql).bind(principal_id).fetch_all(pool).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(&*sql))
+        .bind(principal_id)
+        .fetch_all(pool)
+        .await?;
     rows.iter().map(|r| AuditEvent::of(stored(r)?)).collect()
 }
 
@@ -1042,7 +1045,7 @@ async fn batch(
         sql.push_str(&format!(" AND rowid {cmp} ?"));
     }
     sql.push_str(&format!(" ORDER BY rowid {dir} LIMIT ?"));
-    let mut query = sqlx::query(&sql).bind(&q.agent_id);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(&*sql)).bind(&q.agent_id);
     if let Some(c) = &q.conversation_id {
         query = query.bind(c);
     }
@@ -1099,7 +1102,7 @@ async fn cut_agent_chain(pool: &Pool, agent_id: &str, before: Timestamp) -> Resu
         sql_kinds(AuditKind::ALL.iter().copied().filter(|k| k.is_marker()))
     );
     let mut book = AnchorBook::default();
-    for row in sqlx::query(&sql)
+    for row in sqlx::query(sqlx::AssertSqlSafe(&*sql))
         .bind(&own)
         .bind(last)
         .fetch_all(&mut *tx)
@@ -1195,10 +1198,12 @@ pub async fn sweep_conversation_chains(
             .await?
             .rows_affected();
         for table in ["activity_blobs", "activity_verified"] {
-            sqlx::query(&format!("DELETE FROM {table} WHERE chain_key = ?"))
-                .bind(&key)
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DELETE FROM {table} WHERE chain_key = ?"
+            )))
+            .bind(&key)
+            .execute(&mut *tx)
+            .await?;
         }
         append(
             &mut tx,
@@ -1244,9 +1249,9 @@ mod organization_tests {
             .await
             .unwrap();
         }
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM agent_audit WHERE chain_key='user:same' ORDER BY seq"
-        ))
+        )))
         .fetch_all(&p)
         .await
         .unwrap();

@@ -277,9 +277,9 @@ pub async fn active_roots_for_agent(
     owner_user_id: &str,
     agent_id: &str,
 ) -> Result<Vec<String>, DbError> {
-    let turns = sqlx::query_scalar(&format!(
+    let turns = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "{ACTIVE_PERSONAL_PATHS} AND (p.agent_id = ? OR p.caller_agent_id = ?)"
-    ))
+    )))
     .bind(owner_user_id)
     .bind(owner_user_id)
     .bind(owner_user_id)
@@ -299,9 +299,9 @@ pub async fn active_roots_for_edge(
     receiver_agent_id: &str,
     old_generation: &str,
 ) -> Result<Vec<String>, DbError> {
-    let turns = sqlx::query_scalar(&format!(
+    let turns = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "{ACTIVE_PERSONAL_PATHS} AND p.caller_agent_id = ? AND p.agent_id = ? AND p.edge_generation = ?"
-    ))
+    )))
     .bind(owner_user_id)
     .bind(owner_user_id)
     .bind(owner_user_id)

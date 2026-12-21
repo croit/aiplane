@@ -15,11 +15,20 @@ async fn upgraded_from_0088(seed: &str) -> sqlx::SqlitePool {
         .unwrap();
     let migrations = sqlx::migrate!("./migrations");
     for migration in migrations.iter().filter(|migration| migration.version < 89) {
-        pool.execute(sqlx::raw_sql(&migration.sql)).await.unwrap();
+        pool.execute(sqlx::raw_sql(migration.sql.clone()))
+            .await
+            .unwrap();
     }
-    pool.execute(sqlx::raw_sql(seed)).await.unwrap();
+    pool.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(seed)))
+        .await
+        .unwrap();
     pool.execute(sqlx::raw_sql(
-        &migrations.iter().find(|m| m.version == 89).unwrap().sql,
+        migrations
+            .iter()
+            .find(|m| m.version == 89)
+            .unwrap()
+            .sql
+            .clone(),
     ))
     .await
     .unwrap();

@@ -106,9 +106,9 @@ pub async fn open(pool: &Pool, new: &NewContext<'_>) -> Result<A2aContext, DbErr
 }
 
 pub async fn get(pool: &Pool, session_id: &str) -> Result<Option<A2aContext>, DbError> {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLS} FROM a2a_contexts WHERE session_id = ?"
-    ))
+    )))
     .bind(session_id)
     .fetch_optional(pool)
     .await?;

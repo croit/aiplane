@@ -7,18 +7,6 @@
 
 [advisories]
 ignore = [
-    # RUSTSEC-2023-0071 — `rsa` 0.9.x, Marvin attack (key recovery via timing
-    # sidechannel). No patched release exists; the advisory has been open
-    # upstream since 2023.
-    #
-    # Not in the shipped binary. The gateway's JWT path moved to jsonwebtoken's
-    # `aws_lc_rs` backend (see the root Cargo.toml), so `rsa` survives ONLY as a
-    # dev-dependency of the `gateway` crate, where the OIDC integration test
-    # mints mock ID tokens with a throwaway key. A timing sidechannel against a
-    # key generated and discarded inside a test process has no attacker.
-    # Verify with: cargo tree -i rsa -e normal  (must print nothing)
-    "RUSTSEC-2023-0071",
-
     # RUSTSEC-2026-0194 / -0195 — `quick-xml` < 0.41, two denial-of-service
     # bugs (quadratic duplicate-attribute scan, unbounded namespace allocation).
     #

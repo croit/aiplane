@@ -314,9 +314,9 @@ pub async fn create(
 /// and restored afterwards. Callers that mutate must check
 /// [`Document::is_deleted`] themselves.
 pub async fn get(pool: &Pool, session_id: &str, id: &str) -> Result<Option<Document>, DbError> {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {DOC_COLUMNS} FROM documents WHERE id = ? AND session_id = ?"
-    ))
+    )))
     .bind(id)
     .bind(session_id)
     .fetch_optional(pool)
@@ -369,10 +369,10 @@ pub async fn get_version(
         return Ok(None);
     };
     let v = version.unwrap_or(doc.current_ver);
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {VERSION_COLUMNS} FROM document_versions \
          WHERE document_id = ? AND version = ?"
-    ))
+    )))
     .bind(id)
     .bind(v)
     .fetch_optional(pool)
@@ -402,9 +402,9 @@ pub async fn append_version(
     // version)` — or, worse, left the inserted version unreachable behind an
     // un-bumped head.
     let mut tx = WriteTx::begin(pool).await?;
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {DOC_COLUMNS} FROM documents WHERE id = ? AND session_id = ?"
-    ))
+    )))
     .bind(id)
     .bind(session_id)
     .fetch_optional(&mut *tx)
@@ -508,7 +508,7 @@ pub async fn hand_edited_in_session(
     pool: &Pool,
     session_id: &str,
 ) -> Result<Vec<Document>, DbError> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {} FROM documents d
          JOIN document_versions v
            ON v.document_id = d.id AND v.version = d.current_ver
@@ -519,7 +519,7 @@ pub async fn hand_edited_in_session(
             .map(|c| format!("d.{c}"))
             .collect::<Vec<_>>()
             .join(", ")
-    ))
+    )))
     .bind(session_id)
     .fetch_all(pool)
     .await?;
@@ -542,10 +542,10 @@ pub async fn list_for_session(
     } else {
         "AND deleted_at IS NULL"
     };
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {DOC_COLUMNS} FROM documents
          WHERE session_id = ? {filter} ORDER BY updated_at DESC"
-    ))
+    )))
     .bind(session_id)
     .fetch_all(pool)
     .await?;

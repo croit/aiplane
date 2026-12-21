@@ -24,7 +24,9 @@ async fn upgrade_takes_each_share_origin_from_the_activity_log() {
         .unwrap();
     let migrations = sqlx::migrate!("./migrations");
     for migration in migrations.iter().filter(|migration| migration.version < 88) {
-        pool.execute(sqlx::raw_sql(&migration.sql)).await.unwrap();
+        pool.execute(sqlx::raw_sql(migration.sql.clone()))
+            .await
+            .unwrap();
     }
     pool.execute(sqlx::raw_sql(
         "INSERT INTO agent_shares (principal_id, subject_kind, subject_id, access) VALUES
@@ -42,7 +44,12 @@ async fn upgrade_takes_each_share_origin_from_the_activity_log() {
     .await
     .unwrap();
     pool.execute(sqlx::raw_sql(
-        &migrations.iter().find(|m| m.version == 88).unwrap().sql,
+        migrations
+            .iter()
+            .find(|m| m.version == 88)
+            .unwrap()
+            .sql
+            .clone(),
     ))
     .await
     .unwrap();

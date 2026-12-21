@@ -140,19 +140,27 @@ fn parse_ts(s: &str) -> Result<Timestamp, DbError> {
 
 pub async fn list_profiles(pool: &Pool) -> Result<Vec<Profile>, DbError> {
     let q = format!("SELECT {PROFILE_COLUMNS} FROM rag_document_profiles ORDER BY name");
-    let rows = sqlx::query(&q).fetch_all(pool).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(&*q))
+        .fetch_all(pool)
+        .await?;
     rows.iter().map(map_profile).collect()
 }
 
 pub async fn find_profile(pool: &Pool, id: i64) -> Result<Option<Profile>, DbError> {
     let q = format!("SELECT {PROFILE_COLUMNS} FROM rag_document_profiles WHERE id = ?");
-    let row = sqlx::query(&q).bind(id).fetch_optional(pool).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(&*q))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
     row.as_ref().map(map_profile).transpose()
 }
 
 pub async fn find_profile_by_name(pool: &Pool, name: &str) -> Result<Option<Profile>, DbError> {
     let q = format!("SELECT {PROFILE_COLUMNS} FROM rag_document_profiles WHERE name = ?");
-    let row = sqlx::query(&q).bind(name).fetch_optional(pool).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(&*q))
+        .bind(name)
+        .fetch_optional(pool)
+        .await?;
     row.as_ref().map(map_profile).transpose()
 }
 
@@ -657,7 +665,10 @@ pub async fn query_documents(
     let count_sql = format!(
         "SELECT COUNT(*) FROM rag_documents d JOIN rag_files f ON f.id = d.file_id {where_sql}"
     );
-    let count_q = bind_all!(sqlx::query_scalar::<_, i64>(&count_sql), &bindings);
+    let count_q = bind_all!(
+        sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(&*count_sql)),
+        &bindings
+    );
     let total: i64 = count_q.fetch_one(pool).await?;
 
     let order_sql = match &query.order_by {
@@ -691,7 +702,7 @@ pub async fn query_documents(
          FROM rag_documents d JOIN rag_files f ON f.id = d.file_id \
          {where_sql} {order_sql} LIMIT ?"
     );
-    let mut q = bind_all!(sqlx::query(&sql), &bindings);
+    let mut q = bind_all!(sqlx::query(sqlx::AssertSqlSafe(&*sql)), &bindings);
     q = q.bind(query.limit.clamp(1, 200));
     let rows = q.fetch_all(pool).await?;
 
@@ -739,7 +750,7 @@ async fn fields_for_many(
     let sql = format!(
         "SELECT doc_id, key, value_text, value_num, value_date          FROM rag_doc_fields WHERE doc_id IN ({placeholders})"
     );
-    let mut q = sqlx::query(&sql);
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(&*sql));
     for id in doc_ids {
         q = q.bind(id);
     }
@@ -798,7 +809,7 @@ pub async fn distinct_values(
          ORDER BY df.value_text LIMIT 25",
         and_or_where = if where_sql.is_empty() { "WHERE" } else { "AND" }
     );
-    let q = bind_all!(sqlx::query(&sql), &bindings);
+    let q = bind_all!(sqlx::query(sqlx::AssertSqlSafe(&*sql)), &bindings);
     let rows = q
         .bind(key)
         .bind(format!("%{}%", like.to_lowercase()))
@@ -822,7 +833,7 @@ pub async fn sum_field(
          FROM rag_documents d JOIN rag_files f ON f.id = d.file_id {where_sql}"
     );
     let q = bind_all!(
-        sqlx::query_scalar::<_, Option<f64>>(&sql).bind(key),
+        sqlx::query_scalar::<_, Option<f64>>(sqlx::AssertSqlSafe(&*sql)).bind(key),
         &bindings
     );
     Ok(q.fetch_one(pool).await?)

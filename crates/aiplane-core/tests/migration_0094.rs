@@ -19,7 +19,9 @@ async fn dropping_fallback_tools_keeps_the_rest_of_the_row() {
         .unwrap();
     let migrations = sqlx::migrate!("./migrations");
     for migration in migrations.iter().filter(|m| m.version < 94) {
-        pool.execute(sqlx::raw_sql(&migration.sql)).await.unwrap();
+        pool.execute(sqlx::raw_sql(migration.sql.clone()))
+            .await
+            .unwrap();
     }
     pool.execute(sqlx::raw_sql(
         "INSERT INTO model_defaults
@@ -29,7 +31,12 @@ async fn dropping_fallback_tools_keeps_the_rest_of_the_row() {
     .await
     .unwrap();
     pool.execute(sqlx::raw_sql(
-        &migrations.iter().find(|m| m.version == 94).unwrap().sql,
+        migrations
+            .iter()
+            .find(|m| m.version == 94)
+            .unwrap()
+            .sql
+            .clone(),
     ))
     .await
     .unwrap();

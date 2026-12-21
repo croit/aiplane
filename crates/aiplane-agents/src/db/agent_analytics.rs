@@ -234,9 +234,14 @@ pub async fn compute(
           GROUP BY 1",
         in_range("created_at")
     );
-    let sessions: Vec<(String, i64)> = bind_all!(sqlx::query_as(&sql), agent_id, version, range)
-        .fetch_all(pool)
-        .await?;
+    let sessions: Vec<(String, i64)> = bind_all!(
+        sqlx::query_as(sqlx::AssertSqlSafe(&*sql)),
+        agent_id,
+        version,
+        range
+    )
+    .fetch_all(pool)
+    .await?;
     for (day, n) in sessions {
         out.conversations += n as u64;
         if let Some(d) = bucket(&mut days, &day) {
@@ -253,9 +258,14 @@ pub async fn compute(
           GROUP BY 1",
         in_range("t.created_at")
     );
-    let turns: Vec<(String, i64)> = bind_all!(sqlx::query_as(&sql), agent_id, version, range)
-        .fetch_all(pool)
-        .await?;
+    let turns: Vec<(String, i64)> = bind_all!(
+        sqlx::query_as(sqlx::AssertSqlSafe(&*sql)),
+        agent_id,
+        version,
+        range
+    )
+    .fetch_all(pool)
+    .await?;
     for (day, n) in turns {
         out.turns += n as u64;
         if let Some(d) = bucket(&mut days, &day) {
@@ -271,9 +281,14 @@ pub async fn compute(
         counts("chain"),
         in_range("created_at")
     );
-    let counted: Vec<(String, i64)> = bind_all!(sqlx::query_as(&sql), agent_id, version, range)
-        .fetch_all(pool)
-        .await?;
+    let counted: Vec<(String, i64)> = bind_all!(
+        sqlx::query_as(sqlx::AssertSqlSafe(&*sql)),
+        agent_id,
+        version,
+        range
+    )
+    .fetch_all(pool)
+    .await?;
     for (kind, n) in counted {
         match AuditKind::parse(&kind) {
             Some(AuditKind::SubAgentDispatched) => out.sub_agents.dispatched += n as u64,
@@ -289,10 +304,14 @@ pub async fn compute(
         counts("chain"),
         in_range("created_at")
     );
-    let detailed: Vec<(String, String, String)> =
-        bind_all!(sqlx::query_as(&sql), agent_id, version, range)
-            .fetch_all(pool)
-            .await?;
+    let detailed: Vec<(String, String, String)> = bind_all!(
+        sqlx::query_as(sqlx::AssertSqlSafe(&*sql)),
+        agent_id,
+        version,
+        range
+    )
+    .fetch_all(pool)
+    .await?;
     let mut missing: BTreeMap<(String, String), u64> = BTreeMap::new();
     for (kind, detail, day) in detailed {
         let detail: Value = serde_json::from_str(&detail).unwrap_or(Value::Null);
@@ -369,9 +388,14 @@ pub async fn compute(
         counts("chain"),
         in_range("created_at")
     );
-    let usage: Vec<UsageDay> = bind_all!(sqlx::query_as(&sql), agent_id, version, range)
-        .fetch_all(pool)
-        .await?;
+    let usage: Vec<UsageDay> = bind_all!(
+        sqlx::query_as(sqlx::AssertSqlSafe(&*sql)),
+        agent_id,
+        version,
+        range
+    )
+    .fetch_all(pool)
+    .await?;
     for (day, requests, prompt, completion, tokens, cost) in usage {
         out.usage.requests += requests as u64;
         out.usage.prompt_tokens += prompt as u64;
@@ -399,10 +423,10 @@ mod tests {
 
     async fn counted(chain: Option<String>, agent: &str, version: Option<i64>) -> bool {
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-        sqlx::query_scalar(&format!(
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT {} FROM (SELECT ?4 AS chain)",
             counts("chain")
-        ))
+        )))
         .bind(agent)
         .bind(DRAFT_VERSION)
         .bind(version)

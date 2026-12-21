@@ -60,13 +60,13 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 # TLS handshake helper for the `tls_cert` gateway tool — a raw rustls
 # connect with verification disabled so we can inspect the presented
 # certificate (including expired / self-signed ones).
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 toml = "1"
 multer = "3"
 # WebDAV PROPFIND multistatus parsing for the RAG remote-source providers.
 # Pull-parser only (no serde-xml layer); already in the tree transitively via
 # rust-s3, so making it direct does not grow the dependency graph.
-quick-xml = "0.42"
+quick-xml = "0.43"
 # S3 (or S3-compatible) client for chat attachments. The gateway
 # uploads each attached file to a bucket and includes the public
 # object URL in OpenAI's `image_url` content parts (or in a
@@ -74,7 +74,7 @@ quick-xml = "0.42"
 # bring in tokio + native HTTPS via the `tokio` + `with-tokio`
 # features. `no-verify-ssl` is intentionally NOT enabled — operators
 # must point at a proper TLS endpoint.
-rust-s3 = { version = "0.38", default-features = false, features = ["tokio-rustls-tls"] }
+rust-s3 = { version = "0.39", default-features = false, features = ["tokio-rustls-tls"] }
 
 # GeoIP. `ip2location` reads an IP2Location LITE DB11 `.BIN` (memory-mapped,
 # sync, Send+Sync) — shared behind an `Arc` and hot-swapped when the file
@@ -126,7 +126,7 @@ tempfile = "3"
 wiremock = "0.6"
 
 # Persistence + crypto.
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "sqlite", "macros", "migrate"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "macros", "migrate"] }
 rand = "0.10"
 sha2 = "0.11"
 hmac = "0.13"

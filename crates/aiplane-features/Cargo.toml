@@ -66,7 +66,7 @@ async-trait = { workspace = true }
 # Used in server::vad to strip leading/trailing silence from uploaded voice
 # notes before they hit Whisper (silence is the single biggest source of
 # Whisper hallucinations) — by the `/v1` proxy and the embed widget alike.
-earshot = "1"
+earshot = "2"
 # Audio format probing for transcription billing (server::vad).
 symphonia = { workspace = true }
 # PROPFIND multistatus parsing for the WebDAV source provider.

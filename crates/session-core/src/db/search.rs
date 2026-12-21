@@ -300,7 +300,7 @@ async fn search_titles_scoped(
         "#
     );
 
-    let mut q = sqlx::query(&sql)
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(&*sql))
         .bind(user_id)
         .bind(scope_json)
         .bind(scope_json);

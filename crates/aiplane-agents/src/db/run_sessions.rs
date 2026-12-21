@@ -123,9 +123,9 @@ async fn get_principal_session_with<'e, E>(
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {RUN_SESSION_COLUMNS} FROM chat_sessions WHERE id = ? AND principal_id = ?"
-    ))
+    )))
     .bind(session_id)
     .bind(principal_id)
     .fetch_optional(executor)
@@ -142,9 +142,9 @@ pub async fn get_private_principal_session_in(
     if expected_version < 0 {
         return Ok(None);
     }
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {RUN_SESSION_COLUMNS} FROM chat_sessions WHERE id=? AND principal_id=? AND user_id IS NULL AND shared=0 AND agent_version=? AND visitor_id IS NULL AND parent_turn_id IS NULL"
-    ))
+    )))
     .bind(session_id)
     .bind(principal_id)
     .bind(expected_version)
@@ -167,11 +167,11 @@ pub async fn run_session_of_turn_in(
     connection: &mut sqlx::SqliteConnection,
     turn_id: &str,
 ) -> Result<Option<RunSession>, DbError> {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {RUN_SESSION_COLUMNS} FROM chat_sessions \
          WHERE principal_id IS NOT NULL \
            AND id = (SELECT session_id FROM chat_turns WHERE id = ?)"
-    ))
+    )))
     .bind(turn_id)
     .fetch_optional(connection)
     .await?;
@@ -334,9 +334,9 @@ fn map_pending(row: &SqliteRow) -> Result<PendingSuspension, DbError> {
 /// Every conversation's own pause, oldest first: a person's chat (a
 /// scheduled or webhook run included) and an agent conversation alike.
 pub async fn pending_suspensions(pool: &Pool) -> Result<Vec<PendingSuspension>, DbError> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "{PENDING_SELECT} ORDER BY s.created_at, s.turn_id"
-    ))
+    )))
     .fetch_all(pool)
     .await?;
     rows.iter().map(map_pending).collect()
@@ -347,10 +347,12 @@ pub async fn pending_by_request(
     pool: &Pool,
     request_id: &str,
 ) -> Result<Option<PendingSuspension>, DbError> {
-    let row = sqlx::query(&format!("{PENDING_SELECT} AND s.request_id = ?"))
-        .bind(request_id)
-        .fetch_optional(pool)
-        .await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "{PENDING_SELECT} AND s.request_id = ?"
+    )))
+    .bind(request_id)
+    .fetch_optional(pool)
+    .await?;
     row.as_ref().map(map_pending).transpose()
 }
 

@@ -362,7 +362,7 @@ pub async fn mark_unsupported(
                cap_updated_at = excluded.cap_updated_at,
                updated_at     = excluded.updated_at"#,
     );
-    sqlx::query(&sql)
+    sqlx::query(sqlx::AssertSqlSafe(&*sql))
         .bind(model_name)
         .bind(&now)
         .bind(&now)

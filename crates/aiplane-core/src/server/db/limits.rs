@@ -545,7 +545,9 @@ pub async fn list_all(pool: &Pool) -> Result<Vec<LimitRule>, DbError> {
         "SELECT {SELECT_COLS} ORDER BY subject_type, subject_id, \
          IFNULL(model, ''), dimension, window_kind"
     );
-    let rows = sqlx::query(&sql).fetch_all(pool).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(&*sql))
+        .fetch_all(pool)
+        .await?;
     rows.iter().map(map_row).collect()
 }
 
@@ -570,7 +572,7 @@ pub async fn applicable(
             " OR (subject_type = 'role' AND subject_id IN ({placeholders}))"
         ));
     }
-    let mut q = sqlx::query(&sql).bind(user_id);
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(&*sql)).bind(user_id);
     for r in role_ids {
         q = q.bind(r);
     }
@@ -585,7 +587,10 @@ pub async fn applicable(
 /// [`effective_limits`] to get the same per-cell shape.
 pub async fn applicable_for_token(pool: &Pool, token_id: &str) -> Result<Vec<LimitRule>, DbError> {
     let sql = format!("SELECT {SELECT_COLS} WHERE subject_type = 'token' AND subject_id = ?");
-    let rows = sqlx::query(&sql).bind(token_id).fetch_all(pool).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(&*sql))
+        .bind(token_id)
+        .fetch_all(pool)
+        .await?;
     rows.iter().map(map_row).collect()
 }
 
@@ -594,7 +599,10 @@ pub async fn applicable_for_token(pool: &Pool, token_id: &str) -> Result<Vec<Lim
 /// tier of anyone's hierarchy.
 pub async fn applicable_for_agent(pool: &Pool, agent_id: &str) -> Result<Vec<LimitRule>, DbError> {
     let sql = format!("SELECT {SELECT_COLS} WHERE subject_type = 'system' AND subject_id = ?");
-    let rows = sqlx::query(&sql).bind(agent_id).fetch_all(pool).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(&*sql))
+        .bind(agent_id)
+        .fetch_all(pool)
+        .await?;
     rows.iter().map(map_row).collect()
 }
 
@@ -605,7 +613,10 @@ pub async fn for_tokens_of_user(pool: &Pool, user_id: &str) -> Result<Vec<LimitR
         "SELECT {SELECT_COLS} WHERE subject_type = 'token' \
          AND subject_id IN (SELECT id FROM tokens WHERE user_id = ?)"
     );
-    let rows = sqlx::query(&sql).bind(user_id).fetch_all(pool).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(&*sql))
+        .bind(user_id)
+        .fetch_all(pool)
+        .await?;
     rows.iter().map(map_row).collect()
 }
 

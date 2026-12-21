@@ -176,18 +176,18 @@ pub(crate) async fn insert(
 }
 
 pub async fn list(pool: &Pool) -> Result<Vec<PrincipalRow>, DbError> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {PRINCIPAL_COLS} FROM system_principals ORDER BY name"
-    ))
+    )))
     .fetch_all(pool)
     .await?;
     rows.iter().map(map_principal).collect()
 }
 
 pub async fn get(pool: &Pool, id: &str) -> Result<Option<PrincipalRow>, DbError> {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {PRINCIPAL_COLS} FROM system_principals WHERE id = ?"
-    ))
+    )))
     .bind(id)
     .fetch_optional(pool)
     .await?;
@@ -195,9 +195,9 @@ pub async fn get(pool: &Pool, id: &str) -> Result<Option<PrincipalRow>, DbError>
 }
 
 pub async fn get_in(tx: &mut WriteTx, id: &str) -> Result<Option<PrincipalRow>, DbError> {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {PRINCIPAL_COLS} FROM system_principals WHERE id = ?"
-    ))
+    )))
     .bind(id)
     .fetch_optional(&mut **tx)
     .await?;
@@ -545,9 +545,9 @@ pub async fn insert_token_in(
         .by(Some(actor_id)),
     )
     .await?;
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {TOKEN_COLS} FROM system_tokens WHERE id = ?"
-    ))
+    )))
     .bind(&id)
     .fetch_one(&mut **tx)
     .await?;
@@ -555,9 +555,9 @@ pub async fn insert_token_in(
 }
 
 pub async fn tokens(pool: &Pool, principal_id: &str) -> Result<Vec<SystemToken>, DbError> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {TOKEN_COLS} FROM system_tokens WHERE principal_id = ? ORDER BY created_at"
-    ))
+    )))
     .bind(principal_id)
     .fetch_all(pool)
     .await?;

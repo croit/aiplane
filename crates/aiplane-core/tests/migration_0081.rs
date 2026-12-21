@@ -48,11 +48,12 @@ async fn organization_agent_ownership_is_exclusive_immutable_and_independent_of_
         } else {
             "principal_id"
         };
-        let ids: Vec<String> =
-            sqlx::query_scalar(&format!("SELECT {key} FROM {table} ORDER BY {key}"))
-                .fetch_all(&pool)
-                .await
-                .unwrap();
+        let ids: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT {key} FROM {table} ORDER BY {key}"
+        )))
+        .fetch_all(&pool)
+        .await
+        .unwrap();
         assert!(!ids.contains(&"personal".to_owned()), "{table}");
         assert!(ids.contains(&"organization".to_owned()), "{table}");
     }
@@ -182,7 +183,9 @@ async fn personal_dot_management_is_false_for_existing_groups() {
         .unwrap();
     let migrations = sqlx::migrate!("./migrations");
     for migration in migrations.iter().filter(|migration| migration.version < 81) {
-        pool.execute(sqlx::raw_sql(&migration.sql)).await.unwrap();
+        pool.execute(sqlx::raw_sql(migration.sql.clone()))
+            .await
+            .unwrap();
     }
     pool.execute("INSERT INTO gateway_groups (name, description, is_admin, is_default, can_manage_agents, priority, created_at, updated_at) VALUES ('existing', 'Existing group', 0, 1, 1, 'high', '2026-01-01', '2026-01-01')")
         .await.unwrap();
@@ -190,7 +193,9 @@ async fn personal_dot_management_is_false_for_existing_groups() {
         .iter()
         .find(|migration| migration.version == 81)
         .unwrap();
-    pool.execute(sqlx::raw_sql(&migration.sql)).await.unwrap();
+    pool.execute(sqlx::raw_sql(migration.sql.clone()))
+        .await
+        .unwrap();
     let row = sqlx::query("SELECT is_default, can_manage_agents, can_manage_dots, priority FROM gateway_groups WHERE name = 'existing'")
         .fetch_one(&pool).await.unwrap();
     assert!(row.get::<bool, _>("is_default"));

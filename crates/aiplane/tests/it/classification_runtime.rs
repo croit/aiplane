@@ -123,7 +123,7 @@ async fn state_full(
     config.classification.detector_model = "guard-model".into();
     configure(&mut config);
     if active {
-        sqlx::raw_sql(&format!(
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
             "INSERT INTO classification_levels (id, rank, name, color, filename_tag, mip_label_id) VALUES
                  ('internal', 1, 'Internal', 'info', 'internal', ''),
                  ('confidential', 2, 'Confidential', 'warning', 'confidential', '{CONFIDENTIAL_GUID}'),
@@ -132,7 +132,7 @@ async fn state_full(
                  ('mip', '{CONFIDENTIAL_GUID}', 'confidential'),
                  ('mip', '{INTERNAL_GUID}', 'internal');
              {extra_sql}"
-        ))
+        )))
         .execute(&db_pool)
         .await
         .unwrap();

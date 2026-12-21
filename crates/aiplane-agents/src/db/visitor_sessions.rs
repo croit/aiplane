@@ -131,10 +131,12 @@ pub async fn start(pool: &Pool, new: &NewVisitorSession<'_>) -> Result<VisitorSe
 }
 
 pub async fn get(pool: &Pool, id: &str) -> Result<Option<VisitorSession>, DbError> {
-    let row = sqlx::query(&format!("SELECT {COLS} FROM visitor_sessions WHERE id = ?"))
-        .bind(id)
-        .fetch_optional(pool)
-        .await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLS} FROM visitor_sessions WHERE id = ?"
+    )))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
     row.as_ref().map(map_session).transpose()
 }
 
@@ -142,9 +144,9 @@ pub async fn get(pool: &Pool, id: &str) -> Result<Option<VisitorSession>, DbErro
 /// the endpoint then refuses (wrong origin, revoked key) must not keep the
 /// session alive. [`slide`] once it is accepted.
 pub async fn lookup(pool: &Pool, token_hash: &str, now: Timestamp) -> Result<Lookup, DbError> {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLS} FROM visitor_sessions WHERE token_hash = ?"
-    ))
+    )))
     .bind(token_hash)
     .fetch_optional(pool)
     .await?;
@@ -170,10 +172,12 @@ pub async fn slide(
     now: Timestamp,
 ) -> Result<VisitorSession, DbError> {
     let mut tx = WriteTx::begin(pool).await?;
-    let row = sqlx::query(&format!("SELECT {COLS} FROM visitor_sessions WHERE id = ?"))
-        .bind(&session.id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLS} FROM visitor_sessions WHERE id = ?"
+    )))
+    .bind(&session.id)
+    .fetch_optional(&mut *tx)
+    .await?;
     let Some(current) = row.as_ref().map(map_session).transpose()? else {
         return Ok(session.clone());
     };

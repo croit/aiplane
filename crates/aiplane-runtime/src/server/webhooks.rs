@@ -263,7 +263,7 @@ async fn list_with<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(
     let sql = format!(
         "SELECT {COLS} FROM webhooks WHERE user_id IS ? AND principal_id IS ? ORDER BY created_at DESC,id ASC"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(&*sql))
         .bind(user)
         .bind(principal)
         .fetch_all(executor)
@@ -287,7 +287,7 @@ async fn get_with<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(
     let (user, principal) = owner.columns();
     let sql =
         format!("SELECT {COLS} FROM webhooks WHERE id=? AND user_id IS ? AND principal_id IS ?");
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe(&*sql))
         .bind(id)
         .bind(user)
         .bind(principal)
@@ -311,7 +311,10 @@ pub async fn get_in(
 }
 pub async fn get_by_id_in(tx: &mut WriteTx, id: &str) -> Result<Option<Webhook>, DbError> {
     let sql = format!("SELECT {COLS} FROM webhooks WHERE id=?");
-    let row = sqlx::query(&sql).bind(id).fetch_optional(&mut **tx).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(&*sql))
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?;
     row.as_ref().map(map_row).transpose()
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -495,7 +498,10 @@ pub async fn find_active_by_secret_hash(
     hash: &str,
 ) -> Result<Option<Webhook>, DbError> {
     let sql = format!("SELECT {COLS} FROM webhooks WHERE secret_hash=? AND enabled=1");
-    let row = sqlx::query(&sql).bind(hash).fetch_optional(pool).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(&*sql))
+        .bind(hash)
+        .fetch_optional(pool)
+        .await?;
     row.as_ref().map(map_row).transpose()
 }
 
@@ -633,7 +639,7 @@ pub async fn get_for_run_in(
     run_id: &str,
 ) -> Result<Option<(Webhook, WebhookRun)>, DbError> {
     let sql = format!("SELECT {RUN_COLS} FROM {RUN_FROM} WHERE r.id=?");
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe(&*sql))
         .bind(run_id)
         .fetch_optional(&mut **tx)
         .await?;
@@ -826,7 +832,7 @@ async fn list_runs_with<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(
         "SELECT {RUN_COLS} FROM {RUN_FROM} WHERE r.webhook_id = ? \
          ORDER BY rtrim(r.fired_at, 'Z') DESC, r.rowid DESC LIMIT ?"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(&*sql))
         .bind(webhook_id)
         .bind(limit)
         .fetch_all(executor)
@@ -889,7 +895,7 @@ async fn get_run_with<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(
     run_id: &str,
 ) -> Result<Option<WebhookRun>, DbError> {
     let sql = format!("SELECT {RUN_COLS} FROM {RUN_FROM} WHERE r.webhook_id = ? AND r.id = ?");
-    let row = sqlx::query(&sql)
+    let row = sqlx::query(sqlx::AssertSqlSafe(&*sql))
         .bind(webhook_id)
         .bind(run_id)
         .fetch_optional(executor)

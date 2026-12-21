@@ -442,7 +442,7 @@ async fn upgrade_collection_store(pool: &Pool) -> Result<(), DbError> {
             //     exist, because this store was never in the old shape.
             //
             // Anything else is a real failure and propagates.
-            match sqlx::raw_sql(stmt).execute(pool).await {
+            match sqlx::raw_sql(*stmt).execute(pool).await {
                 Ok(_) => {}
                 Err(err)
                     if err.to_string().contains("duplicate column name")
@@ -451,10 +451,12 @@ async fn upgrade_collection_store(pool: &Pool) -> Result<(), DbError> {
             }
         }
     }
-    sqlx::query(&format!("PRAGMA user_version = {STORE_SCHEMA_VERSION}"))
-        .execute(pool)
-        .await
-        .map_err(DbError::Query)?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "PRAGMA user_version = {STORE_SCHEMA_VERSION}"
+    )))
+    .execute(pool)
+    .await
+    .map_err(DbError::Query)?;
     Ok(())
 }
 

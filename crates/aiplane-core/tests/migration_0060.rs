@@ -24,7 +24,7 @@ async fn db_before_0060() -> SqlitePool {
         if m.version >= 60 {
             continue;
         }
-        pool.execute(sqlx::raw_sql(&m.sql))
+        pool.execute(sqlx::raw_sql(m.sql.clone()))
             .await
             .unwrap_or_else(|e| panic!("migration {} failed: {e}", m.version));
     }
@@ -38,7 +38,7 @@ async fn apply_0060(pool: &SqlitePool) {
         .find(|m| m.version == 60)
         .expect("migration 0060 exists")
         .clone();
-    pool.execute(sqlx::raw_sql(&m.sql))
+    pool.execute(sqlx::raw_sql(m.sql.clone()))
         .await
         .expect("0060 applies");
 }

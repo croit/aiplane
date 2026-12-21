@@ -259,12 +259,14 @@ pub async fn reconcile_turn(
         ("webhook_runs", "webhooks", "webhook_id", "last_fired_at")
     };
     let run_id: String = row.try_get("run_id")?;
-    sqlx::query(&format!("UPDATE {runs} SET status=?,error=? WHERE id=?"))
-        .bind(status)
-        .bind(&error)
-        .bind(&run_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE {runs} SET status=?,error=? WHERE id=?"
+    )))
+    .bind(status)
+    .bind(&error)
+    .bind(&run_id)
+    .execute(&mut *tx)
+    .await?;
     let generation_guard = if source == "scheduled"
         || row
             .try_get::<Option<String>, _>("run_generation")?
@@ -279,7 +281,7 @@ pub async fn reconcile_turn(
     let summary = format!(
         "UPDATE {triggers} SET last_status=?,last_error=?,{last_at}=(SELECT fired_at FROM {runs} WHERE id=?),last_session_id=(SELECT session_id FROM {runs} WHERE id=?) WHERE id=(SELECT {foreign} FROM {runs} WHERE id=?) AND (SELECT id FROM {runs} WHERE {foreign}={triggers}.id ORDER BY rtrim(fired_at,'Z') DESC,rowid DESC LIMIT 1)=?{generation_guard}"
     );
-    let summary = sqlx::query(&summary)
+    let summary = sqlx::query(sqlx::AssertSqlSafe(&*summary))
         .bind(status)
         .bind(&error)
         .bind(&run_id)
@@ -309,9 +311,11 @@ pub async fn reconcile_interrupted_waiting(db: &Pool, source: UsageSource) -> Re
             ));
         }
     };
-    let max_row: Option<i64> = sqlx::query_scalar(&format!("SELECT MAX(rowid) FROM {runs}"))
-        .fetch_one(db)
-        .await?;
+    let max_row: Option<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT MAX(rowid) FROM {runs}"
+    )))
+    .fetch_one(db)
+    .await?;
     let Some(max_row) = max_row else { return Ok(0) };
     let mut cursor = i64::MIN;
     let mut changed = 0u64;
@@ -321,7 +325,7 @@ pub async fn reconcile_interrupted_waiting(db: &Pool, source: UsageSource) -> Re
         } else {
             "NULL"
         };
-        let rows=sqlx::query(&format!("SELECT r.rowid AS cursor,a.user_id,{principal_column} AS owner_principal,r.assistant_turn_id FROM {runs} r JOIN {triggers} a ON a.id=r.{foreign} JOIN chat_turns t ON t.id=r.assistant_turn_id WHERE r.rowid>? AND r.rowid<=? AND r.status='waiting' AND t.status IN ('completed','cancelled','errored') ORDER BY r.rowid LIMIT 128"))
+        let rows=sqlx::query(sqlx::AssertSqlSafe(format!("SELECT r.rowid AS cursor,a.user_id,{principal_column} AS owner_principal,r.assistant_turn_id FROM {runs} r JOIN {triggers} a ON a.id=r.{foreign} JOIN chat_turns t ON t.id=r.assistant_turn_id WHERE r.rowid>? AND r.rowid<=? AND r.status='waiting' AND t.status IN ('completed','cancelled','errored') ORDER BY r.rowid LIMIT 128")))
             .bind(cursor).bind(max_row).fetch_all(db).await?;
         if rows.is_empty() {
             break;
