@@ -557,13 +557,13 @@ async fn list_personal_agents_with<'e, E>(
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {}, d.owner_user_id, d.name AS agent_name, d.active FROM agents a
          JOIN system_principals p ON p.id = a.principal_id
          JOIN agent_owners d ON d.principal_id = a.principal_id
          WHERE d.owner_user_id = ? AND d.organization_id IS NULL ORDER BY a.created_at, p.name",
         agent_cols()
-    ))
+    )))
     .bind(owner_user_id)
     .fetch_all(executor)
     .await?;
@@ -588,7 +588,7 @@ pub async fn list_organization_agents_for_member(
     pool: &Pool,
     role_ids: &[String],
 ) -> Result<Vec<OrganizationAgentRow>, DbError> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {}, d.organization_id, d.name AS agent_name, d.active FROM agents a
          JOIN system_principals p ON p.id = a.principal_id
          JOIN agent_owners d ON d.principal_id = a.principal_id
@@ -601,7 +601,7 @@ pub async fn list_organization_agents_for_member(
            )
          ORDER BY a.created_at, p.name",
         agent_cols()
-    ))
+    )))
     .bind(serde_json::to_string(role_ids).expect("string vector serializes"))
     .fetch_all(pool)
     .await?;
@@ -623,13 +623,13 @@ pub async fn get_personal_agent(
     owner_user_id: &str,
     id: &str,
 ) -> Result<Option<PersonalAgentRow>, DbError> {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {}, d.owner_user_id, d.name AS agent_name, d.active FROM agents a
          JOIN system_principals p ON p.id = a.principal_id
          JOIN agent_owners d ON d.principal_id = a.principal_id
          WHERE d.owner_user_id = ? AND d.organization_id IS NULL AND d.principal_id = ?",
         agent_cols()
-    ))
+    )))
     .bind(owner_user_id)
     .bind(id)
     .fetch_optional(pool)
@@ -654,11 +654,11 @@ async fn get_with<'e, E>(executor: E, id: &str) -> Result<Option<AgentRow>, DbEr
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {} FROM agents a JOIN system_principals p ON p.id = a.principal_id
           WHERE a.principal_id = ?",
         agent_cols()
-    ))
+    )))
     .bind(id)
     .fetch_optional(executor)
     .await?;
@@ -721,7 +721,7 @@ where
 {
     let (holder, binds) = holder_clause(user_id, group_ids);
     let sql = format!("SELECT s.access FROM agent_shares s WHERE s.principal_id = ? AND {holder}");
-    let mut query = sqlx::query(&sql).bind(id);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(&*sql)).bind(id);
     for b in &binds {
         query = query.bind(b);
     }
@@ -750,7 +750,7 @@ pub async fn share_origins_in(
             AND s.granted_at IS NOT NULL
           ORDER BY s.granted_at"
     );
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(&*sql));
     for b in &binds {
         query = query.bind(b);
     }
@@ -805,7 +805,7 @@ where
           ORDER BY p.name",
         agent_cols()
     );
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(&*sql));
     for b in &binds {
         query = query.bind(b);
     }
@@ -839,7 +839,9 @@ where
         "SELECT {} FROM agents a JOIN system_principals p ON p.id = a.principal_id ORDER BY p.name",
         agent_cols()
     );
-    let rows = sqlx::query(&sql).fetch_all(executor).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(&*sql))
+        .fetch_all(executor)
+        .await?;
     rows.iter().map(map_agent).collect()
 }
 

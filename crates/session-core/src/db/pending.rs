@@ -111,7 +111,7 @@ pub async fn take_next_for_user(
            )
            RETURNING turn_id, session_id, user_id, model, voice, client_ip, secure, created_at"#
     );
-    let mut query = sqlx::query(&sql).bind(user_id);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(&*sql)).bind(user_id);
     for session_id in busy_sessions {
         query = query.bind(session_id);
     }

@@ -1002,10 +1002,10 @@ async fn parallel_turns_lose_no_event_and_keep_every_chain_whole() {
 /// disk or a broken database would.
 async fn refuse_writes(world: &World, kind: Option<&str>) {
     let when = kind.map_or(String::new(), |k| format!("WHEN NEW.kind = '{k}'"));
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE TRIGGER refuse_activity BEFORE INSERT ON agent_audit {when}
          BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END"
-    ))
+    )))
     .execute(world.db())
     .await
     .unwrap();

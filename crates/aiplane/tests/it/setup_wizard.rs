@@ -26,7 +26,7 @@
 //!    required.
 
 use crate::common;
-use crate::oidc_integration::{EMAIL, SUBJECT, jwk_for, sign_id_token};
+use crate::oidc_integration::{EMAIL, SUBJECT, sign_id_token, test_jwk};
 
 use std::sync::Arc;
 
@@ -43,7 +43,6 @@ use aiplane_runtime::server::tools::ToolRegistry;
 use common::Service as _;
 use jiff::{SignedDuration, Timestamp};
 use rama::http::{Body, Method, Request, StatusCode};
-use rsa::{RsaPrivateKey, RsaPublicKey};
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -506,7 +505,7 @@ async fn an_expired_recovery_window_closes_the_wizard_again() {
 ///
 /// Shared with `oidc_integration`, so the wizard's probe and the real sign-in
 /// are tested against the same provider shape.
-pub(crate) async fn mock_idp(public_key: &RsaPublicKey) -> MockServer {
+pub(crate) async fn mock_idp() -> MockServer {
     let idp = MockServer::start().await;
     let issuer = idp.uri();
     Mock::given(method("GET"))
@@ -525,7 +524,7 @@ pub(crate) async fn mock_idp(public_key: &RsaPublicKey) -> MockServer {
     Mock::given(method("GET"))
         .and(path("/jwks"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "keys": [jwk_for(public_key)]
+            "keys": [test_jwk()]
         })))
         .mount(&idp)
         .await;
@@ -534,9 +533,7 @@ pub(crate) async fn mock_idp(public_key: &RsaPublicKey) -> MockServer {
 
 #[tokio::test]
 async fn the_wizard_configures_the_gateway_without_a_restart() {
-    let private_key = RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048).unwrap();
-    let public_key = RsaPublicKey::from(&private_key);
-    let idp = mock_idp(&public_key).await;
+    let idp = mock_idp().await;
     let issuer = idp.uri();
 
     let state = unconfigured_state().await;
@@ -587,7 +584,7 @@ async fn the_wizard_configures_the_gateway_without_a_restart() {
     );
 
     // --- The provider signs the operator in. -------------------------------
-    let id_token = sign_id_token(&private_key, &issuer, CLIENT_ID, &nonce);
+    let id_token = sign_id_token(&issuer, CLIENT_ID, &nonce);
     Mock::given(method("POST"))
         .and(path("/token"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({

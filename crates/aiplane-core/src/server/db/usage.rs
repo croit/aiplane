@@ -769,7 +769,9 @@ async fn query_summary(pool: &Pool, plan: &ReadPlan, filter: &Filter) -> Result<
         table = plan.table,
         col = plan.time_col,
     );
-    let mut q = sqlx::query(&sql).bind(&plan.start).bind(&plan.end);
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(&*sql))
+        .bind(&plan.start)
+        .bind(&plan.end);
     for b in &binds {
         q = q.bind(b);
     }
@@ -806,7 +808,9 @@ async fn query_group(
         table = plan.table,
         col = plan.time_col,
     );
-    let mut q = sqlx::query(&sql).bind(&plan.start).bind(&plan.end);
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(&*sql))
+        .bind(&plan.start)
+        .bind(&plan.end);
     for b in &binds {
         q = q.bind(b);
     }
@@ -866,7 +870,7 @@ pub async fn recent_buckets_by_backend(
     }
     let sql =
         format!("SELECT backend{cols} FROM usage_events WHERE created_at >= ? GROUP BY backend");
-    let mut q = sqlx::query(&sql);
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(&*sql));
     for k in 0..buckets as usize {
         q = q.bind(&edges[k]).bind(&edges[k + 1]);
     }
@@ -920,7 +924,7 @@ pub async fn distinct_tokens(
         sql.push_str(" AND user_id = ?");
     }
     sql.push_str(" GROUP BY COALESCE(token_id, '') ORDER BY label, k");
-    let mut q = sqlx::query(&sql)
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(&*sql))
         .bind(fmt_ts(bounds.start))
         .bind(fmt_ts(bounds.end));
     if let Some(u) = user_id {
@@ -1013,7 +1017,7 @@ pub async fn usage_by_model_in_window(
          GROUP BY model",
         subject.column(),
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(&*sql))
         .bind(subject.id())
         .bind(fmt_ts(since))
         .fetch_all(pool)

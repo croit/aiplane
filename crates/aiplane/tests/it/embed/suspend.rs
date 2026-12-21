@@ -203,7 +203,7 @@ pub(super) async fn every_stored_text(db: &aiplane_core::server::db::Pool) -> St
             .unwrap();
     let mut all = String::new();
     for table in tables {
-        let rows = sqlx::query(&format!("SELECT * FROM \"{table}\""))
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!("SELECT * FROM \"{table}\"")))
             .fetch_all(db)
             .await
             .unwrap_or_default();

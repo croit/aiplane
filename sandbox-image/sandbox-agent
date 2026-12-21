@@ -134,7 +134,31 @@ def mime_for(name):
 
 def safe_name(name):
     """Reject path separators / traversal; a single path segment only."""
-    return name and name not in (".", "..") and "/" not in name and "\\" not in name
+    return (
+        name
+        and name not in (".", "..")
+        and "/" not in name
+        and "\\" not in name
+        and "\0" not in name
+    )
+
+
+def input_path(workdir, name):
+    """Where input `name` is staged: directly inside `workdir`, or None.
+
+    `safe_name` already keeps `name` to one segment; resolving the result and
+    checking it is still inside `workdir` refuses a symlink an earlier job left
+    under that name pointing elsewhere. The caller opens the unresolved path
+    with `O_NOFOLLOW`, so a symlink to a sibling file is refused as well."""
+    if not safe_name(name):
+        return None
+    root = os.path.realpath(workdir)
+    path = os.path.normpath(os.path.join(root, name))
+    resolved = os.path.realpath(path)
+    for candidate in (path, resolved):
+        if not candidate.startswith(root + os.sep) or os.path.dirname(candidate) != root:
+            return None
+    return path
 
 
 def walk_files(workdir):
@@ -354,7 +378,8 @@ def run_job(req, workdir, inplace=False):
     inputs = set()
     for f in files:
         name = f.get("name", "")
-        if not safe_name(name):
+        path = input_path(workdir, name)
+        if path is None:
             raise JobRejected(f"sandbox-agent: unsafe input filename {name!r}")
         try:
             # validate=False: the encoder is our own gateway, and it may wrap
@@ -366,7 +391,12 @@ def run_job(req, workdir, inplace=False):
             # Broad on purpose: any decode failure is one clean rejection rather
             # than a traceback.
             raise JobRejected(f"sandbox-agent: bad base64 for {name!r}: {e}") from None
-        with open(os.path.join(workdir, name), "wb") as fh:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC
+        try:
+            fd = os.open(path, flags, 0o644)
+        except OSError as e:
+            raise JobRejected(f"sandbox-agent: cannot stage input {name!r}: {e}") from None
+        with os.fdopen(fd, "wb") as fh:
             fh.write(data)
         inputs.add(name)
 

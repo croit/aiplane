@@ -240,7 +240,7 @@ pub async fn get_connection(
     key: &str,
 ) -> Result<Option<Connection>, DbError> {
     let (user, principal) = owner.columns();
-    let row=sqlx::query(&format!("SELECT {CONN_COLS} FROM mcp_connections WHERE user_id IS ? AND principal_id IS ? AND connector_key=?"))
+    let row=sqlx::query(sqlx::AssertSqlSafe(format!("SELECT {CONN_COLS} FROM mcp_connections WHERE user_id IS ? AND principal_id IS ? AND connector_key=?")))
         .bind(user).bind(principal).bind(key).fetch_optional(pool).await?;
     row.as_ref().map(map_conn).transpose()
 }
@@ -250,7 +250,7 @@ pub async fn get_connection_in(
     key: &str,
 ) -> Result<Option<Connection>, DbError> {
     let (user, principal) = owner.columns();
-    let row=sqlx::query(&format!("SELECT {CONN_COLS} FROM mcp_connections WHERE user_id IS ? AND principal_id IS ? AND connector_key=?"))
+    let row=sqlx::query(sqlx::AssertSqlSafe(format!("SELECT {CONN_COLS} FROM mcp_connections WHERE user_id IS ? AND principal_id IS ? AND connector_key=?")))
         .bind(user).bind(principal).bind(key).fetch_optional(&mut **tx).await?;
     row.as_ref().map(map_conn).transpose()
 }
@@ -276,7 +276,7 @@ where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
     let (user, principal) = owner.columns();
-    let rows=sqlx::query(&format!("SELECT {CONN_COLS} FROM mcp_connections WHERE user_id IS ? AND principal_id IS ? ORDER BY connector_key"))
+    let rows=sqlx::query(sqlx::AssertSqlSafe(format!("SELECT {CONN_COLS} FROM mcp_connections WHERE user_id IS ? AND principal_id IS ? ORDER BY connector_key")))
         .bind(user).bind(principal).fetch_all(executor).await?;
     rows.iter().map(map_conn).collect()
 }
@@ -507,7 +507,7 @@ pub async fn connections_due_for_refresh(
     expiring_before: Timestamp,
     stale_before: Timestamp,
 ) -> Result<Vec<Connection>, DbError> {
-    let rows=sqlx::query(&format!("SELECT {CONN_COLS} FROM mcp_connections WHERE status='connected' AND refresh_token_ct IS NOT NULL AND EXISTS(SELECT 1 FROM mcp_catalog_connectors k WHERE k.key=mcp_connections.connector_key AND k.dispatch_generation=mcp_connections.catalog_generation AND k.enabled=1 AND k.scope='per_user' AND k.auth='oauth2')")).fetch_all(pool).await?;
+    let rows=sqlx::query(sqlx::AssertSqlSafe(format!("SELECT {CONN_COLS} FROM mcp_connections WHERE status='connected' AND refresh_token_ct IS NOT NULL AND EXISTS(SELECT 1 FROM mcp_catalog_connectors k WHERE k.key=mcp_connections.connector_key AND k.dispatch_generation=mcp_connections.catalog_generation AND k.enabled=1 AND k.scope='per_user' AND k.auth='oauth2')"))).fetch_all(pool).await?;
     let connections: Vec<Connection> = rows.iter().map(map_conn).collect::<Result<_, _>>()?;
     Ok(connections
         .into_iter()

@@ -48,20 +48,10 @@ uuid = { workspace = true }
 # LLM backends. Used by the integration tests in tests/ to exercise the
 # proxy path end-to-end without needing a real model server.
 wiremock = { workspace = true }
-# `http-body-util::BodyExt::collect()` is the canonical "consume the
-# rama Body into Bytes" call we need on the test side to inspect a
-# response body. rama re-exports it but having the direct dev-dep
-# makes the import obvious.
-http-body-util = "0.1"
-# Test-only: sign mock ID tokens with an RSA private key for the OIDC
-# integration test. We feed the matching public key into the mock
-# JWKS endpoint so our jsonwebtoken-based verifier accepts the token.
-rsa = { version = "0.9", features = ["sha2"] }
 # Test-only: the integration suite mints tokens/sessions directly and
 # asserts on rendered page HTML, so it needs the same signing + templating
 # crates the production paths use.
 jsonwebtoken = { workspace = true }
-sha2 = { workspace = true }
 # Test-only: the branding test mints the PNG fixtures it uploads.
 image = { workspace = true }
 # Throwaway skill / RAG / typst-template roots for the fixtures that need a

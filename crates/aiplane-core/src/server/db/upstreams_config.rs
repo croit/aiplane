@@ -749,18 +749,20 @@ async fn rename_in(
     new: &str,
 ) -> Result<RenameOutcome, DbError> {
     if old != new {
-        let taken: i64 = sqlx::query(&format!("SELECT COUNT(*) AS n FROM {table} WHERE name = ?"))
-            .bind(new)
-            .fetch_one(&mut **tx)
-            .await?
-            .try_get("n")?;
+        let taken: i64 = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT COUNT(*) AS n FROM {table} WHERE name = ?"
+        )))
+        .bind(new)
+        .fetch_one(&mut **tx)
+        .await?
+        .try_get("n")?;
         if taken > 0 {
             return Ok(RenameOutcome::Taken);
         }
     }
-    let moved = sqlx::query(&format!(
+    let moved = sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE {table} SET name = ?, updated_at = ? WHERE name = ?"
-    ))
+    )))
     .bind(new)
     .bind(now_rfc3339())
     .bind(old)
@@ -972,7 +974,7 @@ pub async fn set_backend_pools(
         let sql = format!(
             "DELETE FROM pool_backends WHERE backend_id = ? AND pool_id NOT IN ({placeholders}?)"
         );
-        let mut delete = sqlx::query(&sql).bind(backend_id);
+        let mut delete = sqlx::query(sqlx::AssertSqlSafe(&*sql)).bind(backend_id);
         for pool_id in &pool_ids {
             delete = delete.bind(pool_id);
         }

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use aiplane_core::server::net_guard::classify;
 use aiplane_core::server::upstreams::Pool;
-use rama::http::Uri;
+use rama::net::uri::Uri;
 
 /// All lookups run concurrently, so this bounds the whole answer.
 const LOOKUP_BOUND: Duration = Duration::from_secs(2);
@@ -57,7 +57,8 @@ pub fn hosting_of(backends: &[Option<Vec<IpAddr>>]) -> Hosting {
 /// The host and port a base URL points at.
 fn host_port(base_url: &str) -> Option<(String, u16)> {
     let uri: Uri = base_url.trim().parse().ok()?;
-    let host = uri.host()?.trim_start_matches('[').trim_end_matches(']');
+    let host = uri.host_str()?;
+    let host = host.trim_start_matches('[').trim_end_matches(']');
     let port = uri
         .port_u16()
         .unwrap_or(if uri.scheme_str() == Some("http") {

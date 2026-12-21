@@ -277,7 +277,7 @@ pub async fn upload(State(state): State<Arc<RamaState>>, req: Request) -> Respon
 /// and the lockup renders on the login screen. A missing slot is a plain
 /// 404; the SPA falls back to the built-in mark on `onerror`.
 pub async fn serve(State(state): State<Arc<RamaState>>, req: Request) -> Response {
-    let slot = if req.uri().path().ends_with("-dark") {
+    let slot = if req.uri().path_or_root().ends_with("-dark") {
         "dark"
     } else {
         "light"

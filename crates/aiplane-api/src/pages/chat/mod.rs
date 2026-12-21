@@ -1689,7 +1689,7 @@ fn attachment_path_parts(path: &str) -> Option<(String, String)> {
 /// presigned URL.
 pub async fn chat_attachment(State(state): State<Arc<RamaState>>, req: Request) -> Response {
     let lang = Lang::from_headers(req.headers());
-    let Some((turn_id, filename)) = attachment_path_parts(req.uri().path()) else {
+    let Some((turn_id, filename)) = attachment_path_parts(&req.uri().path_or_root()) else {
         return attachment_error(
             rama::http::StatusCode::BAD_REQUEST,
             "invalid_request",

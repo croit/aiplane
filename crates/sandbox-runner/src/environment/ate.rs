@@ -14,7 +14,7 @@ use anyhow::Context as _;
 use anyhow::anyhow;
 use async_trait::async_trait;
 use rama::http::grpc::{Code, Response, Status};
-use rama::net::tls::client::TlsClientConfig;
+use rama::tls::client::TlsClientConfig;
 use rama::tls::rustls::client::RustlsClientConfigExt as _;
 use rustls::SignatureScheme;
 use rustls::client::ResolvesClientCert;

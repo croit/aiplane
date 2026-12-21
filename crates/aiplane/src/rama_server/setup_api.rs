@@ -127,7 +127,7 @@ async fn gate(state: &RamaState, req: &Request) -> Result<Gated, Response> {
 
 /// The `claim` query parameter, percent-decoded.
 fn claim_from_query(req: &Request) -> Option<String> {
-    let query = req.uri().query()?;
+    let query = req.uri().query()?.as_encoded_str();
     query.split('&').find_map(|pair| {
         let (key, value) = pair.split_once('=')?;
         (key == "claim").then(|| percent_decode(value))

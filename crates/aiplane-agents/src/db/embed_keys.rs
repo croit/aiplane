@@ -112,19 +112,21 @@ pub async fn create(
 }
 
 pub async fn get(pool: &Pool, id: &str) -> Result<Option<EmbedKey>, DbError> {
-    let row = sqlx::query(&format!("SELECT {COLS} FROM agent_embed_keys WHERE id = ?"))
-        .bind(id)
-        .fetch_optional(pool)
-        .await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLS} FROM agent_embed_keys WHERE id = ?"
+    )))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
     row.as_ref().map(map_key).transpose()
 }
 
 /// The key behind a hash, revoked or not: the caller tells a revoked key
 /// apart from an unknown one, because the fix differs.
 pub async fn find_by_hash(pool: &Pool, key_hash: &str) -> Result<Option<EmbedKey>, DbError> {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLS} FROM agent_embed_keys WHERE key_hash = ?"
-    ))
+    )))
     .bind(key_hash)
     .fetch_optional(pool)
     .await?;
@@ -132,9 +134,9 @@ pub async fn find_by_hash(pool: &Pool, key_hash: &str) -> Result<Option<EmbedKey
 }
 
 pub async fn list(pool: &Pool, principal_id: &str) -> Result<Vec<EmbedKey>, DbError> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLS} FROM agent_embed_keys WHERE principal_id = ? ORDER BY created_at, id"
-    ))
+    )))
     .bind(principal_id)
     .fetch_all(pool)
     .await?;

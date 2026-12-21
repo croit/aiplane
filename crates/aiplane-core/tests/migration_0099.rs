@@ -19,7 +19,9 @@ async fn upgrade_preserves_group_rights_and_defaults_system_token_tools_on() {
         .unwrap();
     let migrations = sqlx::migrate!("./migrations");
     for migration in migrations.iter().filter(|migration| migration.version < 99) {
-        pool.execute(sqlx::raw_sql(&migration.sql)).await.unwrap();
+        pool.execute(sqlx::raw_sql(migration.sql.clone()))
+            .await
+            .unwrap();
     }
     pool.execute(
         "INSERT INTO gateway_groups
@@ -37,7 +39,9 @@ async fn upgrade_preserves_group_rights_and_defaults_system_token_tools_on() {
     .await
     .unwrap();
     let migration = migrations.iter().find(|m| m.version == 99).unwrap();
-    pool.execute(sqlx::raw_sql(&migration.sql)).await.unwrap();
+    pool.execute(sqlx::raw_sql(migration.sql.clone()))
+        .await
+        .unwrap();
     let rights: (bool, bool, bool) = sqlx::query_as(
         "SELECT can_manage_agents, can_manage_personal_agents, can_manage_system_tokens
          FROM gateway_groups WHERE name = 'engineering'",

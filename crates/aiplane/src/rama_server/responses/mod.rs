@@ -145,7 +145,8 @@ pub async fn retrieve(State(state): State<Arc<RamaState>>, req: Request) -> Resp
         Err(refusal) => return refusal.into_response(),
     };
     // Read from the raw URI: rama's router lowercases matched segments.
-    let tail = parts.uri.path().strip_prefix(PREFIX).unwrap_or_default();
+    let path = parts.uri.path_or_root();
+    let tail = path.strip_prefix(PREFIX).unwrap_or_default();
     let (id, listing) = match tail.strip_suffix("/input_items") {
         Some(id) => (id, true),
         None => (tail, false),
@@ -158,8 +159,8 @@ pub async fn retrieve(State(state): State<Arc<RamaState>>, req: Request) -> Resp
     if !listing {
         return json_ok(&stored.response);
     }
-    let query = parts.uri.query().unwrap_or_default();
-    match ListQuery::parse(query) {
+    let query = parts.uri.query_or_empty();
+    match ListQuery::parse(&query) {
         Ok(q) => json_ok(&q.page(&stored.input_items)),
         Err(message) => invalid_request(None, &message),
     }
@@ -172,7 +173,8 @@ pub async fn delete(State(state): State<Arc<RamaState>>, req: Request) -> Respon
         Ok(u) => u,
         Err(refusal) => return refusal.into_response(),
     };
-    let id = parts.uri.path().strip_prefix(PREFIX).unwrap_or_default();
+    let path = parts.uri.path_or_root();
+    let id = path.strip_prefix(PREFIX).unwrap_or_default();
     match store::delete(&state.db, &Owner::of(&user.principal), id).await {
         Ok(true) => json_ok(&json!({"id": id, "object": "response.deleted", "deleted": true})),
         Ok(false) => not_found(id),

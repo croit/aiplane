@@ -245,7 +245,9 @@ const COLS: &str = "key, dispatch_generation, name, description, icon, category,
 /// Every connector, alphabetical by display name (admin view).
 pub async fn list_all(pool: &Pool) -> Result<Vec<Connector>, DbError> {
     let sql = format!("SELECT {COLS} FROM mcp_catalog_connectors ORDER BY name ASC, key ASC");
-    let rows = sqlx::query(&sql).fetch_all(pool).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(&*sql))
+        .fetch_all(pool)
+        .await?;
     rows.iter().map(map_row).collect()
 }
 
@@ -265,21 +267,26 @@ where
     let sql = format!(
         "SELECT {COLS} FROM mcp_catalog_connectors WHERE enabled = 1 ORDER BY name ASC, key ASC"
     );
-    let rows = sqlx::query(&sql).fetch_all(executor).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(&*sql))
+        .fetch_all(executor)
+        .await?;
     rows.iter().map(map_row).collect()
 }
 
 /// One connector by key.
 pub async fn get(pool: &Pool, key: &str) -> Result<Option<Connector>, DbError> {
     let sql = format!("SELECT {COLS} FROM mcp_catalog_connectors WHERE key = ?");
-    let row = sqlx::query(&sql).bind(key).fetch_optional(pool).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(&*sql))
+        .bind(key)
+        .fetch_optional(pool)
+        .await?;
     row.as_ref().map(map_row).transpose()
 }
 
 pub async fn get_in(tx: &mut super::WriteTx, key: &str) -> Result<Option<Connector>, DbError> {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLS} FROM mcp_catalog_connectors WHERE key = ?"
-    ))
+    )))
     .bind(key)
     .fetch_optional(&mut **tx)
     .await?;

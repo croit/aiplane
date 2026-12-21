@@ -70,7 +70,7 @@ where
         // Only the `/v1` API surface is cross-origin. Everything else (the
         // HTML UI, `/auth/*`, the session `/api/v0`) is same-origin and
         // passes through untouched.
-        let path = req.uri().path();
+        let path = req.uri().path_or_root();
         if !(path == "/v1" || path.starts_with("/v1/")) {
             return self.inner.serve(req).await;
         }

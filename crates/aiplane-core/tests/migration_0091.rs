@@ -21,7 +21,9 @@ async fn a_suspension_from_before_the_upgrade_bundles_nothing() {
         .unwrap();
     let migrations = sqlx::migrate!("./migrations");
     for migration in migrations.iter().filter(|m| m.version < 91) {
-        pool.execute(sqlx::raw_sql(&migration.sql)).await.unwrap();
+        pool.execute(sqlx::raw_sql(migration.sql.clone()))
+            .await
+            .unwrap();
     }
     pool.execute(sqlx::raw_sql(
         "INSERT INTO chat_turn_suspensions
@@ -32,7 +34,12 @@ async fn a_suspension_from_before_the_upgrade_bundles_nothing() {
     .await
     .unwrap();
     pool.execute(sqlx::raw_sql(
-        &migrations.iter().find(|m| m.version == 91).unwrap().sql,
+        migrations
+            .iter()
+            .find(|m| m.version == 91)
+            .unwrap()
+            .sql
+            .clone(),
     ))
     .await
     .unwrap();

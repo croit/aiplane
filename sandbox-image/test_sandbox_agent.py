@@ -664,6 +664,57 @@ class StdinModeTest(unittest.TestCase):
         self.assertEqual(response["exit_code"], 2)
         self.assertIn("unsafe input filename", response["stderr"])
 
+    def test_a_nul_in_an_input_filename_is_a_clean_rejection(self):
+        result = self.run_agent(
+            {
+                "language": "python",
+                "code": "pass",
+                "files": [{"name": "a\x00b", "content_b64": ""}],
+            }
+        )
+        response = json.loads(result.stdout)
+        self.assertEqual(response["exit_code"], 2)
+        self.assertIn("unsafe input filename", response["stderr"])
+
+    def test_an_input_never_writes_through_a_planted_symlink(self):
+        outside = tempfile.NamedTemporaryFile(delete=False)
+        outside.write(b"untouched")
+        outside.close()
+        self.addCleanup(os.remove, outside.name)
+        os.symlink(outside.name, os.path.join(self.work, "data.txt"))
+        result = self.run_agent(
+            {
+                "language": "python",
+                "code": "pass",
+                "files": [
+                    {"name": "data.txt", "content_b64": base64.b64encode(b"x").decode()}
+                ],
+            }
+        )
+        response = json.loads(result.stdout)
+        self.assertEqual(response["exit_code"], 2)
+        self.assertIn("unsafe input filename", response["stderr"])
+        with open(outside.name, "rb") as handle:
+            self.assertEqual(handle.read(), b"untouched")
+
+    def test_an_input_never_writes_through_a_symlink_inside_the_work_dir(self):
+        with open(os.path.join(self.work, "results.csv"), "wb") as handle:
+            handle.write(b"untouched")
+        os.symlink("results.csv", os.path.join(self.work, "data.txt"))
+        result = self.run_agent(
+            {
+                "language": "python",
+                "code": "pass",
+                "files": [
+                    {"name": "data.txt", "content_b64": base64.b64encode(b"x").decode()}
+                ],
+            }
+        )
+        response = json.loads(result.stdout)
+        self.assertEqual(response["exit_code"], 2)
+        with open(os.path.join(self.work, "results.csv"), "rb") as handle:
+            self.assertEqual(handle.read(), b"untouched")
+
     def test_a_large_response_still_spills_to_a_temp_file(self):
         result = self.run_agent({"language": "python", "code": "print('X' * 200000)"})
         self.assertEqual(result.returncode, 0, result.stderr.decode())

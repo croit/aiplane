@@ -37,7 +37,7 @@ pub async fn login(State(state): State<Arc<RamaState>>, req: Request) -> Respons
     let params: LoginParams = req
         .uri()
         .query()
-        .and_then(|q| serde_urlencoded::from_str::<LoginParams>(q).ok())
+        .and_then(|q| serde_urlencoded::from_str::<LoginParams>(&q.as_encoded_str()).ok())
         .unwrap_or(LoginParams { return_to: None });
     let headers = req.headers();
     // Unconfigured gateways never get here: `rama_server::first_run` redirects
@@ -91,7 +91,7 @@ pub async fn callback(State(state): State<Arc<RamaState>>, req: Request) -> Resp
     let params: CallbackParams = req
         .uri()
         .query()
-        .and_then(|q| serde_urlencoded::from_str::<CallbackParams>(q).ok())
+        .and_then(|q| serde_urlencoded::from_str::<CallbackParams>(&q.as_encoded_str()).ok())
         .unwrap_or_default();
     let headers = req.headers();
     if let Some(err) = params.error {

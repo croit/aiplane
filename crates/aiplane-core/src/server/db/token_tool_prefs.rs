@@ -89,9 +89,9 @@ pub(super) async fn states_for_token_in_table<'e>(
     table: &str,
     token_id: &str,
 ) -> Result<HashMap<String, i64>, DbError> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT tool_key, enabled FROM {table} WHERE token_id = ?"
-    ))
+    )))
     .bind(token_id)
     .fetch_all(db)
     .await?;
@@ -123,16 +123,18 @@ pub(super) async fn replace_in_table(
     token_id: &str,
     states: &HashMap<String, i64>,
 ) -> Result<(), DbError> {
-    sqlx::query(&format!("DELETE FROM {table} WHERE token_id = ?"))
-        .bind(token_id)
-        .execute(&mut *conn)
-        .await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM {table} WHERE token_id = ?"
+    )))
+    .bind(token_id)
+    .execute(&mut *conn)
+    .await?;
     let now = Timestamp::now().to_string();
     let insert = format!(
         "INSERT INTO {table} (token_id, tool_key, enabled, updated_at) VALUES (?, ?, ?, ?)"
     );
     for (key, enabled) in states {
-        sqlx::query(&insert)
+        sqlx::query(sqlx::AssertSqlSafe(&*insert))
             .bind(token_id)
             .bind(key)
             .bind(enabled)

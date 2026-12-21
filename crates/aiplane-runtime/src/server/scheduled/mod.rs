@@ -281,7 +281,7 @@ async fn list_for_owner_with<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>
     owner: &AutomationOwner,
 ) -> Result<Vec<ScheduledAction>, DbError> {
     let (user, principal) = owner.columns();
-    let rows=sqlx::query(&format!("SELECT {COLS} FROM scheduled_actions WHERE user_id IS ? AND principal_id IS ? ORDER BY created_at DESC,id ASC"))
+    let rows=sqlx::query(sqlx::AssertSqlSafe(format!("SELECT {COLS} FROM scheduled_actions WHERE user_id IS ? AND principal_id IS ? ORDER BY created_at DESC,id ASC")))
         .bind(user).bind(principal).fetch_all(executor).await?;
     rows.iter().map(map_row).collect()
 }
@@ -308,9 +308,9 @@ async fn get_with<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(
     id: &str,
 ) -> Result<Option<ScheduledAction>, DbError> {
     let (user, principal) = owner.columns();
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLS} FROM scheduled_actions WHERE id=? AND user_id IS ? AND principal_id IS ?"
-    ))
+    )))
     .bind(id)
     .bind(user)
     .bind(principal)
@@ -320,10 +320,12 @@ async fn get_with<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(
 }
 
 pub async fn get_by_id_in(tx: &mut WriteTx, id: &str) -> Result<Option<ScheduledAction>, DbError> {
-    let row = sqlx::query(&format!("SELECT {COLS} FROM scheduled_actions WHERE id=?"))
-        .bind(id)
-        .fetch_optional(&mut **tx)
-        .await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLS} FROM scheduled_actions WHERE id=?"
+    )))
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await?;
     row.as_ref().map(map_row).transpose()
 }
 
@@ -510,7 +512,10 @@ pub async fn due_actions(pool: &Pool, now: Timestamp) -> Result<Vec<ScheduledAct
          WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? \
          ORDER BY next_run_at ASC"
     );
-    let rows = sqlx::query(&sql).bind(now_floored).fetch_all(pool).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(&*sql))
+        .bind(now_floored)
+        .fetch_all(pool)
+        .await?;
     rows.iter().map(map_row).collect()
 }
 
@@ -640,7 +645,7 @@ pub async fn get_for_run_in(
     tx: &mut WriteTx,
     run_id: &str,
 ) -> Result<Option<(ScheduledAction, ScheduledRun)>, DbError> {
-    let row=sqlx::query(&format!("SELECT {RUN_COLS} FROM scheduled_runs r LEFT JOIN chat_sessions s ON s.id=r.session_id WHERE r.id=?")).bind(run_id).fetch_optional(&mut **tx).await?;
+    let row=sqlx::query(sqlx::AssertSqlSafe(format!("SELECT {RUN_COLS} FROM scheduled_runs r LEFT JOIN chat_sessions s ON s.id=r.session_id WHERE r.id=?"))).bind(run_id).fetch_optional(&mut **tx).await?;
     let Some(row) = row else { return Ok(None) };
     let run = map_run(&row)?;
     Ok(get_by_id_in(tx, &run.action_id)
@@ -825,7 +830,7 @@ async fn list_runs_with<'e, E: sqlx::Executor<'e, Database = sqlx::Sqlite>>(
          WHERE r.action_id = ? \
          ORDER BY rtrim(r.fired_at, 'Z') DESC, r.rowid DESC LIMIT ?"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(&*sql))
         .bind(action_id)
         .bind(limit)
         .fetch_all(executor)

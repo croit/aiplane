@@ -66,10 +66,10 @@ fn map_case(row: &SqliteRow) -> Result<TestCase, DbError> {
 /// The agent's cases in the order they were written, so a suite runs and
 /// reads the same way every time.
 pub async fn cases(pool: &Pool, principal_id: &str) -> Result<Vec<TestCase>, DbError> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {CASE_COLS} FROM agent_test_cases WHERE principal_id = ?
          ORDER BY created_at, name"
-    ))
+    )))
     .bind(principal_id)
     .fetch_all(pool)
     .await?;
@@ -81,9 +81,9 @@ pub async fn case(
     principal_id: &str,
     case_id: &str,
 ) -> Result<Option<TestCase>, DbError> {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {CASE_COLS} FROM agent_test_cases WHERE principal_id = ? AND id = ?"
-    ))
+    )))
     .bind(principal_id)
     .bind(case_id)
     .fetch_optional(pool)
@@ -312,9 +312,9 @@ fn map_run(row: &SqliteRow) -> Result<TestRun, DbError> {
 
 /// Newest first.
 pub async fn runs(pool: &Pool, principal_id: &str, limit: i64) -> Result<Vec<TestRun>, DbError> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "{RUN_SELECT} WHERE r.principal_id = ? ORDER BY r.started_at DESC LIMIT ?"
-    ))
+    )))
     .bind(principal_id)
     .bind(limit)
     .fetch_all(pool)
@@ -327,9 +327,9 @@ pub async fn run(
     principal_id: &str,
     run_id: &str,
 ) -> Result<Option<TestRun>, DbError> {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "{RUN_SELECT} WHERE r.principal_id = ? AND r.id = ?"
-    ))
+    )))
     .bind(principal_id)
     .bind(run_id)
     .fetch_optional(pool)
@@ -339,10 +339,10 @@ pub async fn run(
 
 /// The newest run of the draft.
 pub async fn latest_draft_run(pool: &Pool, principal_id: &str) -> Result<Option<TestRun>, DbError> {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "{RUN_SELECT} WHERE r.principal_id = ? AND r.source = 'draft'
          ORDER BY r.started_at DESC LIMIT 1"
-    ))
+    )))
     .bind(principal_id)
     .fetch_optional(pool)
     .await?;

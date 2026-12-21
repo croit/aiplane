@@ -18,7 +18,9 @@ async fn connections_parked_by_a_transient_failure_return_to_service() {
         .unwrap();
     let migrations = sqlx::migrate!("./migrations");
     for migration in migrations.iter().filter(|m| m.version < 92) {
-        pool.execute(sqlx::raw_sql(&migration.sql)).await.unwrap();
+        pool.execute(sqlx::raw_sql(migration.sql.clone()))
+            .await
+            .unwrap();
     }
     pool.execute(sqlx::raw_sql(
         "INSERT INTO mcp_connections (id, user_id, connector_key, status, generation,
@@ -29,7 +31,12 @@ async fn connections_parked_by_a_transient_failure_return_to_service() {
     .await
     .unwrap();
     pool.execute(sqlx::raw_sql(
-        &migrations.iter().find(|m| m.version == 92).unwrap().sql,
+        migrations
+            .iter()
+            .find(|m| m.version == 92)
+            .unwrap()
+            .sql
+            .clone(),
     ))
     .await
     .unwrap();

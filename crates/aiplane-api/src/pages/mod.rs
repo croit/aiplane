@@ -129,7 +129,7 @@ pub(super) async fn require_admin_or_403(
 /// counting from the end keeps a caller independent of the route's prefix.
 /// Returns `None` when there is no such segment or it is empty.
 pub(crate) fn raw_path_segment(req: &Request, from_end: usize) -> Option<String> {
-    let path = req.uri().path();
+    let path = req.uri().path_or_root();
     let segment = path.rsplit('/').nth(from_end)?;
     if segment.is_empty() {
         return None;
@@ -315,7 +315,7 @@ pub(crate) fn sse_keepalive() -> rama::bytes::Bytes {
 
 /// The request's query string as a map; a malformed one reads as empty.
 pub(crate) fn query_map(req: &Request) -> std::collections::HashMap<String, String> {
-    serde_urlencoded::from_str(req.uri().query().unwrap_or("")).unwrap_or_default()
+    serde_urlencoded::from_str(&req.uri().query_or_empty()).unwrap_or_default()
 }
 
 /// A list route's `limit`: `default` when absent, else a whole number from 1
@@ -442,11 +442,11 @@ pub(crate) fn human_size(bytes: usize) -> String {
 /// to a bare `/login`. `/auth/login` + the callback re-validate `return_to` and
 /// only honour same-origin `/`-paths, so this can't become an open redirect.
 fn login_redirect(req: &Request) -> Response {
+    let path_and_query = req.uri().request_target();
     if req.method() == Method::GET
-        && let Some(path_and_query) = req.uri().path_and_query().map(|pq| pq.as_str())
-        && aiplane_core::rama_server::session::is_safe_return_to(path_and_query)
+        && aiplane_core::rama_server::session::is_safe_return_to(&path_and_query)
         && !path_and_query.starts_with("/login")
-        && let Ok(query) = serde_urlencoded::to_string([("return_to", path_and_query)])
+        && let Ok(query) = serde_urlencoded::to_string([("return_to", &*path_and_query)])
     {
         return see_other(&format!("/login?{query}"));
     }

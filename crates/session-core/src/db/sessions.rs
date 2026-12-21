@@ -270,7 +270,7 @@ pub async fn existing_session_ids_in(
     }
     let placeholders = vec!["?"; ids.len()].join(", ");
     let sql = format!("SELECT id FROM chat_sessions WHERE id IN ({placeholders})");
-    let mut query = sqlx::query_scalar::<_, String>(&sql);
+    let mut query = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(&*sql));
     for id in ids {
         query = query.bind(*id);
     }

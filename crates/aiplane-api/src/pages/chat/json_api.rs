@@ -2331,7 +2331,10 @@ pub async fn document_get(
         Ok(None) => return not_found_conversation(),
         Err(resp) => return resp,
     }
-    let version = req.uri().query().and_then(super::parse_version_query);
+    let version = req
+        .uri()
+        .query()
+        .and_then(|q| super::parse_version_query(&q.as_encoded_str()));
     let (doc, ver) = match documents::get_version(&state.db, &session_id, &doc_id, version).await {
         Ok(Some(pair)) => pair,
         Ok(None) => return json_error(StatusCode::NOT_FOUND, "not_found", "no such document"),
@@ -2533,7 +2536,8 @@ fn document_summary(doc: &aiplane_core::server::db::documents::Document) -> Docu
 /// key need the name verbatim (`pic.PNG` is not `pic.png`).
 pub async fn attachment_remove(State(state): State<Arc<RamaState>>, req: Request) -> Response {
     let (_session, user) = require_session_json!(state, req);
-    let Some((session_id, turn_id, filename)) = attachment_delete_path_parts(req.uri().path())
+    let Some((session_id, turn_id, filename)) =
+        attachment_delete_path_parts(&req.uri().path_or_root())
     else {
         return bad_request("malformed attachment path");
     };

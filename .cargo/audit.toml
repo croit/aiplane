@@ -7,52 +7,8 @@
 
 [advisories]
 ignore = [
-    # RUSTSEC-2023-0071 — `rsa` 0.9.x, Marvin attack (key recovery via timing
-    # sidechannel). No patched release exists; the advisory has been open
-    # upstream since 2023.
-    #
-    # Not in the shipped binary. The gateway's JWT path moved to jsonwebtoken's
-    # `aws_lc_rs` backend (see the root Cargo.toml), so `rsa` survives ONLY as a
-    # dev-dependency of the `gateway` crate, where the OIDC integration test
-    # mints mock ID tokens with a throwaway key. A timing sidechannel against a
-    # key generated and discarded inside a test process has no attacker.
-    # Verify with: cargo tree -i rsa -e normal  (must print nothing)
-    "RUSTSEC-2023-0071",
-
-    # RUSTSEC-2026-0194 / -0195 — `quick-xml` < 0.41, two denial-of-service
-    # bugs (quadratic duplicate-attribute scan, unbounded namespace allocation).
-    #
-    # Our own direct use is already on 0.42. Two transitive copies remain and
-    # neither can be moved from here:
-    #   * 0.38.4 via aws-creds -> rust-s3 0.37.2 (the latest release; upstream
-    #     has not bumped). Parses the S3/STS responses of the endpoint the
-    #     OPERATOR configured — not attacker-controlled XML.
-    #   * 0.40.1 via rama-http at our pinned git rev. rama 0.4.0 (crates.io)
-    #     uses quick-xml 0.41 and fixes this, but moving there is a framework
-    #     migration: `Uri::path()`/`query()` now return `Option<PathRef>` /
-    #     `Option<QueryRef>` and `path_and_query()` is gone, across 11 call
-    #     sites in URL routing. That is its own change with its own review, not
-    #     a line in a dependency bump. Tracked as the follow-up in the audit
-    #     notes; this ignore comes out the day rama moves.
-    "RUSTSEC-2026-0194",
-    "RUSTSEC-2026-0195",
-
     # RUSTSEC-2026-0192 — `ttf-parser` unmaintained. Informational, no
     # vulnerability. Reached only through lopdf -> pdf-extract (PDF text
     # extraction), both already at their latest releases. Nothing to upgrade to.
     "RUSTSEC-2026-0192",
-
-    # RUSTSEC-2026-0391 / -0398 / -0403 — `zstd` 0.13.3 and its `zstd-safe`
-    # 7.3.0 (abandoned-stream leak; uninitialized memory / out-of-bounds Vec
-    # length on failed legacy-frame decompression).
-    #
-    # Not in the shipped binary. The only path to them is rama's `grpc` and
-    # `tls-boring` features (rama-grpc / rama-tls-boring require zstd ^0.13),
-    # which are OFF: rama is pinned with `features = ["http-full", "tower"]`.
-    # Verify with: cargo tree -i zstd@0.13.3 -e normal  (must print nothing).
-    # The 0.13 pin lives in rama's git rev, so it cannot be moved from here —
-    # these ignores come out the day the rama pin moves to a rev on zstd >= 0.14.3.
-    "RUSTSEC-2026-0391",
-    "RUSTSEC-2026-0398",
-    "RUSTSEC-2026-0403",
 ]

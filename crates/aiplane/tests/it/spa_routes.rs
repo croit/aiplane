@@ -93,6 +93,22 @@ async fn the_catch_all_does_not_shadow_the_api() {
     assert!(build["version"].as_str().unwrap().starts_with('v'));
 }
 
+/// A trailing slash on an API path still reaches the API, as it always has: a
+/// client with a sloppy base URL must not get the SPA shell or a 404.
+#[tokio::test]
+async fn a_trailing_slash_still_reaches_the_api() {
+    let (status, ct, _) = get("/healthz/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(ct.contains("json"), "healthz/ must still be JSON, got {ct}");
+
+    let (status, _, _) = get("/api/v0/me/").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let (status, ct, _) = get("/api/v0/build/?lang=de").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(ct.contains("json"));
+}
+
 #[tokio::test]
 async fn documentation_urls_reach_the_existing_static_handler_without_login() {
     for path in [

@@ -489,9 +489,9 @@ pub async fn get_suspension_in(
     connection: &mut sqlx::SqliteConnection,
     turn_id: &str,
 ) -> Result<Option<TurnSuspension>, DbError> {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {SUSPENSION_COLUMNS} FROM chat_turn_suspensions WHERE turn_id = ?"
-    ))
+    )))
     .bind(turn_id)
     .fetch_optional(connection)
     .await?;
@@ -534,11 +534,11 @@ pub async fn claim_suspension_in(
     turn_id: &str,
     expected_request_id: &str,
 ) -> Result<Option<TurnSuspension>, DbError> {
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "DELETE FROM chat_turn_suspensions WHERE turn_id = ? AND request_id = ?
          AND EXISTS (SELECT 1 FROM chat_turns WHERE id = chat_turn_suspensions.turn_id
                      AND status = 'suspended') RETURNING {SUSPENSION_COLUMNS}"
-    ))
+    )))
     .bind(turn_id)
     .bind(expected_request_id)
     .fetch_optional(&mut *connection)
@@ -691,10 +691,10 @@ pub(crate) async fn suspension_views_for_session(
     pool: &Pool,
     session_id: &str,
 ) -> Result<std::collections::HashMap<String, SuspensionView>, DbError> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {SUSPENSION_COLUMNS} FROM chat_turn_suspensions \
          WHERE turn_id IN (SELECT id FROM chat_turns WHERE session_id = ?)"
-    ))
+    )))
     .bind(session_id)
     .fetch_all(pool)
     .await?;

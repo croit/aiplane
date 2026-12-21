@@ -75,21 +75,21 @@ async fn file_pool(path: &Path, foreign_keys: bool) -> SqlitePool {
 }
 
 async fn exec(pool: &SqlitePool, sql: &str) {
-    sqlx::query(sql)
+    sqlx::query(sqlx::AssertSqlSafe(sql))
         .execute(pool)
         .await
         .unwrap_or_else(|e| panic!("{sql}: {e}"));
 }
 
 async fn count(pool: &SqlitePool, table: &str) -> i64 {
-    sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
         .fetch_one(pool)
         .await
         .unwrap()
 }
 
 async fn strings(pool: &SqlitePool, sql: &str) -> Vec<String> {
-    sqlx::query_scalar(sql)
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .fetch_all(pool)
         .await
         .unwrap_or_else(|e| panic!("{sql}: {e}"))
@@ -512,9 +512,9 @@ async fn children_still_cascade_from_the_rebuilt_sessions_table() {
             }
             _ => "session_id",
         };
-        let left: i64 = sqlx::query_scalar(&format!(
+        let left: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT COUNT(*) FROM {table} WHERE {column} = 's-alice' OR {column} IS NULL"
-        ))
+        )))
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -581,10 +581,10 @@ async fn a_session_has_exactly_one_owner() {
         ("'alice', 'p1'", false),
     ] {
         let id = uuid::Uuid::new_v4();
-        let res = sqlx::query(&format!(
+        let res = sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO chat_sessions (id, user_id, principal_id, created_at, updated_at)
              VALUES ('{id}', {owner}, '{NOW}', '{NOW}')"
-        ))
+        )))
         .execute(&pool)
         .await;
         assert_eq!(res.is_ok(), ok, "owner ({owner}): {res:?}");
@@ -595,10 +595,10 @@ async fn a_session_has_exactly_one_owner() {
 async fn an_agent_conversation_can_never_be_shared() {
     let (_db, pool, _, _) = migrated().await;
     add_principal(&pool, "p1").await;
-    let res = sqlx::query(&format!(
+    let res = sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO chat_sessions (id, principal_id, created_at, updated_at, shared)
          VALUES ('s-agent', 'p1', '{NOW}', '{NOW}', 1)"
-    ))
+    )))
     .execute(&pool)
     .await;
     assert!(res.is_err(), "a shared agent conversation was accepted");
@@ -755,15 +755,17 @@ async fn a_share_is_respond_read_or_write() {
 }
 
 async fn plan(pool: &SqlitePool, sql: &str) -> String {
-    sqlx::query_as::<_, (i64, i64, i64, String)>(&format!("EXPLAIN QUERY PLAN {sql}"))
-        .bind("x")
-        .fetch_all(pool)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|(_, _, _, detail)| detail)
-        .collect::<Vec<_>>()
-        .join("; ")
+    sqlx::query_as::<_, (i64, i64, i64, String)>(sqlx::AssertSqlSafe(format!(
+        "EXPLAIN QUERY PLAN {sql}"
+    )))
+    .bind("x")
+    .fetch_all(pool)
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|(_, _, _, detail)| detail)
+    .collect::<Vec<_>>()
+    .join("; ")
 }
 
 #[tokio::test]

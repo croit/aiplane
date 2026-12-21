@@ -146,9 +146,9 @@ pub async fn create(
     )
     .await?;
     tx.commit().await?;
-    let row = sqlx::query(&format!(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLS} FROM agent_notify_channels WHERE id = ?"
-    ))
+    )))
     .bind(&id)
     .fetch_one(pool)
     .await?;
@@ -156,9 +156,9 @@ pub async fn create(
 }
 
 pub async fn list(pool: &Pool, agent_id: &str) -> Result<Vec<Channel>, DbError> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLS} FROM agent_notify_channels WHERE principal_id = ? ORDER BY name"
-    ))
+    )))
     .bind(agent_id)
     .fetch_all(pool)
     .await?;
@@ -169,10 +169,10 @@ pub async fn list(pool: &Pool, agent_id: &str) -> Result<Vec<Channel>, DbError> 
 /// opens (a changed at-rest key) is skipped with a warning: the other
 /// channels still get the message.
 pub async fn targets(pool: &Pool, crypto: &Crypto, agent_id: &str) -> Result<Vec<Target>, DbError> {
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLS}, url_nonce, url_ct FROM agent_notify_channels
           WHERE principal_id = ? ORDER BY name"
-    ))
+    )))
     .bind(agent_id)
     .fetch_all(pool)
     .await?;

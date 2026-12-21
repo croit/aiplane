@@ -66,7 +66,7 @@ pub async fn list_for_agent(
     owner_user_id: &str,
     agent_id: &str,
 ) -> Result<Vec<AgentDelegationEdge>, DbError> {
-    sqlx::query(&format!("{OWNED_EDGES} AND (e.caller_agent_id = ? OR e.receiver_agent_id = ?) ORDER BY e.caller_agent_id, e.receiver_agent_id"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("{OWNED_EDGES} AND (e.caller_agent_id = ? OR e.receiver_agent_id = ?) ORDER BY e.caller_agent_id, e.receiver_agent_id")))
         .bind(owner_user_id).bind(owner_user_id).bind(agent_id).bind(agent_id)
         .fetch_all(pool).await?.into_iter().map(edge).collect()
 }
@@ -166,7 +166,7 @@ pub async fn authorized_in(
     receiver_agent_id: &str,
     expected_generation: &str,
 ) -> Result<Option<AgentDelegationEdge>, DbError> {
-    sqlx::query(&format!("{OWNED_EDGES} AND e.caller_agent_id = ? AND e.receiver_agent_id = ? AND c.active = 1 AND r.active = 1 AND e.outbound_enabled = 1 AND e.inbound_enabled = 1 AND e.generation = ?"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("{OWNED_EDGES} AND e.caller_agent_id = ? AND e.receiver_agent_id = ? AND c.active = 1 AND r.active = 1 AND e.outbound_enabled = 1 AND e.inbound_enabled = 1 AND e.generation = ?")))
         .bind(owner_user_id).bind(owner_user_id).bind(caller_agent_id).bind(receiver_agent_id).bind(expected_generation)
         .fetch_optional(connection).await?.map(edge).transpose()
 }

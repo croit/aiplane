@@ -55,11 +55,6 @@ Notable Rust dependencies
 The dependency tree is overwhelmingly MIT and/or Apache-2.0. Components worth
 calling out explicitly:
 
-- attohttpc — Mozilla Public License 2.0 (MPL-2.0).
-  Pulled in transitively via `rust-s3` -> `aws-creds`. MPL-2.0 is a file-level
-  weak copyleft: modifications to attohttpc's own source files must remain
-  under MPL-2.0, but it imposes no copyleft on this project's code.
-
 - usearch — Apache-2.0. A C++ HNSW index compiled and statically linked into
   the binary; permissive, no copyleft.
 

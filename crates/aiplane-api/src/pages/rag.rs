@@ -77,7 +77,7 @@ pub async fn rag_sync_hook(State(state): State<Arc<RamaState>>, req: Request) ->
     // mixed-case alphabet. Through `Path` a token containing any capital —
     // which is to say very nearly all of them — hashes to something that
     // matches no row, and the hook 404s forever.
-    let Some(token) = sync_hook_token(req.uri().path()) else {
+    let Some(token) = sync_hook_token(&req.uri().path_or_root()) else {
         return super::not_found("unknown sync token");
     };
     // A missing collection and a wrong token get the same answer: anything

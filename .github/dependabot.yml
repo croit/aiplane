@@ -41,24 +41,16 @@ updates:
       interval: weekly
     commit-message:
       prefix: "chore(web)"
-    ignore:
-      # `typescript` must stay on 6.x. svelte-check runs TypeScript 7 through a
-      # DUAL install — `typescript@~6` alongside `@typescript/native` (an alias
-      # for typescript@7), selected with `--tsgo` — and refuses to start if
-      # only one of the pair is present. So we ARE on TS 7; bumping the
-      # `typescript` entry to 7 on its own breaks that pairing and fails
-      # check-web, which is exactly what Dependabot's first attempt did.
-      # Drop this ignore once svelte-check can take TS 7 as a single install.
-      - dependency-name: typescript
-        update-types: ["version-update:semver-major"]
     groups:
       svelte:
         patterns: ["@sveltejs/*", "svelte", "svelte-check"]
       tailwind:
         patterns: ["tailwindcss", "@tailwindcss/*", "daisyui"]
-      # `@typescript/native` carries the real TS 7 version and SHOULD move.
       dev-tooling:
-        patterns: ["vite", "@typescript/native", "@types/*"]
+        patterns: ["vite", "typescript", "@types/*"]
+      # Everything else (marked, dompurify, snapdom, adapters): one PR.
+      web-other:
+        patterns: ["*"]
 
   # Rust workspace. Cargo.lock is committed and checksum-verified; the crate
   # count is large, so group by cadence rather than opening dozens of PRs.
@@ -74,57 +66,43 @@ updates:
       cargo-minor-patch:
         update-types: ["minor", "patch"]
 
-  # Base images in the runtime Dockerfile and the sandbox gold image. Both are
-  # digest-pinned (see the comments there), which is exactly the case that
-  # needs an automated bump: a digest never picks up a Debian security update
-  # on its own.
+  # Base images in the runtime Dockerfile, the sandbox gold image, the sandbox
+  # runner and the OCR sidecar. All are digest-pinned (see the comments
+  # there), which is exactly the case that needs an automated bump: a digest
+  # never picks up a Debian security update on its own. Three of them share
+  # debian:trixie-slim, so one grouped PR moves every digest together.
   - package-ecosystem: docker
-    directory: /
+    directories: ["/", "/sandbox-image", "/deploy/sandbox-runner", "/deploy/ocr-sidecar"]
     auto_merge: true
     schedule:
       interval: weekly
     commit-message:
       prefix: "chore(docker)"
-  - package-ecosystem: docker
-    directory: /sandbox-image
-    auto_merge: true
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: "chore(docker)"
-  - package-ecosystem: docker
-    directory: /deploy/sandbox-runner
-    auto_merge: true
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: "chore(docker)"
-  - package-ecosystem: docker
-    directory: /deploy/ocr-sidecar
-    auto_merge: true
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: "chore(docker)"
+    groups:
+      base-images:
+        patterns: ["*"]
 
   # The sandbox gold image's Python lock. Dependabot updates requirements.txt
-  # directly; the hashes come along, because the lock carries them. Note it
-  # will not re-run `mise run lock-sandbox-python` — for anything more than a
-  # single-package security bump, regenerate from requirements.in instead
-  # (`mise run lock-sandbox-python --upgrade`).
+  # directly; the hashes come along, because the lock carries them. It does
+  # not re-run `mise run lock-sandbox-python`, so a major, a new transitive
+  # dependency or a change to requirements.in is regenerated from
+  # requirements.in instead (`mise run lock-sandbox-python --upgrade`).
   - package-ecosystem: pip
     directory: /sandbox-image
     auto_merge: true
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(sandbox)"
+    # One PR for the week's minor and patch moves instead of one per package.
+    groups:
+      sandbox-python:
+        update-types: ["minor", "patch"]
 
   # The documentation builder's lock (docs/site-support) and the OCR sidecar's
   # lock (deploy/ocr-sidecar) are uv-compiled hash pins, the same shape as the
-  # sandbox one. Dependabot moves a package and its hashes in place; a
-  # multi-package change or a major is regenerated from requirements.in
+  # sandbox one. Dependabot moves packages and their hashes in place; a major
+  # or a new transitive dependency is regenerated from requirements.in
   # (`mise run lock-docs --upgrade`, `mise run lock-ocr-sidecar --upgrade`).
   - package-ecosystem: pip
     directory: /docs/site-support
@@ -133,6 +111,9 @@ updates:
       interval: weekly
     commit-message:
       prefix: "chore(docs)"
+    groups:
+      docs-python:
+        update-types: ["minor", "patch"]
   - package-ecosystem: pip
     directory: /deploy/ocr-sidecar
     auto_merge: true
@@ -140,3 +121,6 @@ updates:
       interval: weekly
     commit-message:
       prefix: "chore(ocr)"
+    groups:
+      ocr-python:
+        update-types: ["minor", "patch"]

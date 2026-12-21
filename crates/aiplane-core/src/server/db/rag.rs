@@ -368,7 +368,9 @@ where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
     let q = format!("SELECT {COLLECTION_COLUMNS} FROM rag_collections ORDER BY created_at DESC");
-    let rows = sqlx::query(&q).fetch_all(executor).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(&*q))
+        .fetch_all(executor)
+        .await?;
     rows.iter().map(map_collection_row).collect()
 }
 
@@ -399,7 +401,10 @@ where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
     let q = format!("SELECT {COLLECTION_COLUMNS} FROM rag_collections WHERE id = ?");
-    let row = sqlx::query(&q).bind(id).fetch_optional(executor).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(&*q))
+        .bind(id)
+        .fetch_optional(executor)
+        .await?;
     row.as_ref().map(map_collection_row).transpose()
 }
 
@@ -408,7 +413,10 @@ pub async fn find_collection_by_name(
     name: &str,
 ) -> Result<Option<Collection>, DbError> {
     let q = format!("SELECT {COLLECTION_COLUMNS} FROM rag_collections WHERE name = ?");
-    let row = sqlx::query(&q).bind(name).fetch_optional(pool).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(&*q))
+        .bind(name)
+        .fetch_optional(pool)
+        .await?;
     row.as_ref().map(map_collection_row).transpose()
 }
 
@@ -634,7 +642,7 @@ pub async fn clear_sync_token(pool: &Pool, id: i64) -> Result<bool, DbError> {
 /// mint a working URL.
 pub async fn find_by_sync_token(pool: &Pool, token: &str) -> Result<Option<Collection>, DbError> {
     let q = format!("SELECT {COLLECTION_COLUMNS} FROM rag_collections WHERE sync_token_hash = ?");
-    let row = sqlx::query(&q)
+    let row = sqlx::query(sqlx::AssertSqlSafe(&*q))
         .bind(hash_sync_token(token))
         .fetch_optional(pool)
         .await?;
@@ -774,7 +782,10 @@ pub async fn list_refs(pool: &Pool, collection_id: i64) -> Result<Vec<Collection
         "SELECT {REF_COLUMNS} FROM rag_collection_refs WHERE collection_id = ? \
          ORDER BY is_primary DESC, created_at ASC, id ASC"
     );
-    let rows = sqlx::query(&q).bind(collection_id).fetch_all(pool).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(&*q))
+        .bind(collection_id)
+        .fetch_all(pool)
+        .await?;
     rows.iter().map(map_ref_row).collect()
 }
 
@@ -790,7 +801,10 @@ pub async fn searchable_refs(
          WHERE collection_id = ? AND last_indexed_commit IS NOT NULL \
          ORDER BY created_at ASC, id ASC"
     );
-    let rows = sqlx::query(&q).bind(collection_id).fetch_all(pool).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(&*q))
+        .bind(collection_id)
+        .fetch_all(pool)
+        .await?;
     rows.iter().map(map_ref_row).collect()
 }
 
@@ -802,7 +816,7 @@ pub async fn find_ref(
     let q = format!(
         "SELECT {REF_COLUMNS} FROM rag_collection_refs WHERE collection_id = ? AND git_ref = ?"
     );
-    let row = sqlx::query(&q)
+    let row = sqlx::query(sqlx::AssertSqlSafe(&*q))
         .bind(collection_id)
         .bind(git_ref)
         .fetch_optional(pool)
@@ -812,7 +826,10 @@ pub async fn find_ref(
 
 pub async fn find_ref_by_id(pool: &Pool, ref_id: i64) -> Result<Option<CollectionRef>, DbError> {
     let q = format!("SELECT {REF_COLUMNS} FROM rag_collection_refs WHERE id = ?");
-    let row = sqlx::query(&q).bind(ref_id).fetch_optional(pool).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(&*q))
+        .bind(ref_id)
+        .fetch_optional(pool)
+        .await?;
     row.as_ref().map(map_ref_row).transpose()
 }
 
@@ -825,7 +842,7 @@ pub async fn primary_ref(
         "SELECT {REF_COLUMNS} FROM rag_collection_refs \
          WHERE collection_id = ? AND is_primary = 1"
     );
-    let row = sqlx::query(&q)
+    let row = sqlx::query(sqlx::AssertSqlSafe(&*q))
         .bind(collection_id)
         .fetch_optional(pool)
         .await?;
@@ -1181,7 +1198,9 @@ pub async fn list_pending_refs(pool: &Pool) -> Result<Vec<CollectionRef>, DbErro
         "SELECT {REF_COLUMNS} FROM rag_collection_refs WHERE status = 'pending' \
          ORDER BY updated_at ASC, id ASC"
     );
-    let rows = sqlx::query(&q).fetch_all(pool).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(&*q))
+        .fetch_all(pool)
+        .await?;
     rows.iter().map(map_ref_row).collect()
 }
 
@@ -1334,7 +1353,7 @@ pub async fn list_log_entries(
     let q = format!(
         "SELECT {LOG_COLUMNS} FROM rag_index_log WHERE ref_id = ? ORDER BY id DESC LIMIT ?"
     );
-    let rows = sqlx::query(&q)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(&*q))
         .bind(ref_id)
         .bind(limit)
         .fetch_all(pool)
@@ -1806,7 +1825,9 @@ pub async fn vector_ids_matching_path(
          WHERE c.collection_id = ? AND f.path GLOB ? \
                AND c.vector_id IN ({placeholders})"
     );
-    let mut query = sqlx::query_scalar(&sql).bind(collection_id).bind(path_glob);
+    let mut query = sqlx::query_scalar(sqlx::AssertSqlSafe(&*sql))
+        .bind(collection_id)
+        .bind(path_glob);
     for vid in vector_ids {
         query = query.bind(vid);
     }
@@ -1841,7 +1862,9 @@ pub async fn scan_chunks(
             ""
         }
     );
-    let mut query = sqlx::query(&sql).bind(collection_id).bind(after_id);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(&*sql))
+        .bind(collection_id)
+        .bind(after_id);
     if let Some(glob) = path_glob {
         query = query.bind(glob);
     }
@@ -1892,7 +1915,7 @@ pub async fn chunks_by_vector_ids(
          JOIN rag_files f ON f.id = c.file_id \
          WHERE c.collection_id = ? AND c.vector_id IN ({placeholders})"
     );
-    let mut query = sqlx::query(&q).bind(collection_id);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(&*q)).bind(collection_id);
     for vid in vector_ids {
         query = query.bind(vid);
     }

@@ -417,7 +417,7 @@ async fn inspect_cert(host: &str, port: u16, allow_private: bool) -> Result<Valu
     use tokio_rustls::rustls::pki_types::ServerName;
     use x509_parser::prelude::*;
 
-    let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+    let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
     let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| format!("TLS config: {e}"))?

@@ -623,11 +623,10 @@ pub async fn chat_models(State(state): State<Arc<RamaState>>, req: Request) -> R
     // The filter is server-side; the picker merely renders what it is given. A
     // session the caller does not own is ignored, so the list is never
     // narrowed by guessing.
-    let requested_session = req.uri().query().and_then(|query| {
-        query
-            .split('&')
-            .find_map(|pair| pair.strip_prefix("session="))
-    });
+    let query = req.uri().query_or_empty();
+    let requested_session = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("session="));
     let scheme = state.scheme();
     let conversation_rank = match requested_session {
         Some(session_id)

@@ -1540,7 +1540,7 @@ pub async fn update_collection(
             "UPDATE rag_collections SET {} WHERE id = ?",
             sets.join(", ")
         );
-        let mut q = sqlx::query(&sql);
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(&*sql));
         for b in &bindings {
             q = match b {
                 UpdateBinding::OptStr(s) => q.bind(s),

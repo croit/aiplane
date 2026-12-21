@@ -20,7 +20,9 @@ async fn connector_catalogue_upgrade_preserves_tool_cache_and_pins_known_provena
         .unwrap();
     let migrations = sqlx::migrate!("./migrations");
     for migration in migrations.iter().filter(|migration| migration.version < 82) {
-        pool.execute(sqlx::raw_sql(&migration.sql)).await.unwrap();
+        pool.execute(sqlx::raw_sql(migration.sql.clone()))
+            .await
+            .unwrap();
     }
     pool.execute("PRAGMA foreign_keys = ON").await.unwrap();
     pool.execute(sqlx::raw_sql(
@@ -31,7 +33,12 @@ async fn connector_catalogue_upgrade_preserves_tool_cache_and_pins_known_provena
          INSERT INTO pending_mcp_oauth(state,user_id,connector_key,pkce_verifier,redirect_uri,token_url,created_at,expires_at) VALUES('known-state','owner','workspace','verifier','https://plane.example/integrations/callback','https://provider.example/token','2026-03-01T00:00:00Z','2026-03-01T00:10:00Z'),('orphan-state','owner','retired','verifier','https://plane.example/integrations/callback','https://retired.example/token','2026-03-01T00:00:00Z','2026-03-01T00:10:00Z');"
     )).await.unwrap();
     pool.execute(sqlx::raw_sql(
-        &migrations.iter().find(|m| m.version == 82).unwrap().sql,
+        migrations
+            .iter()
+            .find(|m| m.version == 82)
+            .unwrap()
+            .sql
+            .clone(),
     ))
     .await
     .unwrap();
@@ -65,7 +72,7 @@ async fn connector_catalogue_upgrade_preserves_tool_cache_and_pins_known_provena
     ] {
         let sql = format!("SELECT catalog_generation FROM {table} WHERE {identifier}=?");
         assert_eq!(
-            sqlx::query_scalar::<_, Option<String>>(&sql)
+            sqlx::query_scalar::<_, Option<String>>(sqlx::AssertSqlSafe(&*sql))
                 .bind(known)
                 .fetch_one(&pool)
                 .await
@@ -74,7 +81,7 @@ async fn connector_catalogue_upgrade_preserves_tool_cache_and_pins_known_provena
             Some(generation.as_str())
         );
         assert_eq!(
-            sqlx::query_scalar::<_, Option<String>>(&sql)
+            sqlx::query_scalar::<_, Option<String>>(sqlx::AssertSqlSafe(&*sql))
                 .bind(orphan)
                 .fetch_one(&pool)
                 .await
@@ -137,7 +144,9 @@ async fn connector_upgrade_preserves_sealed_credentials_and_newest_authorization
         .unwrap();
     let migrations = sqlx::migrate!("./migrations");
     for migration in migrations.iter().filter(|migration| migration.version < 82) {
-        pool.execute(sqlx::raw_sql(&migration.sql)).await.unwrap();
+        pool.execute(sqlx::raw_sql(migration.sql.clone()))
+            .await
+            .unwrap();
     }
     pool.execute(sqlx::raw_sql(
         "INSERT INTO users(id,email,created_at,updated_at) VALUES('owner','owner@example.test','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
@@ -153,11 +162,12 @@ async fn connector_upgrade_preserves_sealed_credentials_and_newest_authorization
             .bind(state).bind(created_at).execute(&pool).await.unwrap();
     }
     pool.execute(sqlx::raw_sql(
-        &migrations
+        migrations
             .iter()
             .find(|migration| migration.version == 82)
             .unwrap()
-            .sql,
+            .sql
+            .clone(),
     ))
     .await
     .unwrap();
@@ -364,7 +374,9 @@ async fn organization_schedule_upgrade_preserves_user_history_with_foreign_keys_
         .unwrap();
     let migrations = sqlx::migrate!("./migrations");
     for migration in migrations.iter().filter(|migration| migration.version < 82) {
-        pool.execute(sqlx::raw_sql(&migration.sql)).await.unwrap();
+        pool.execute(sqlx::raw_sql(migration.sql.clone()))
+            .await
+            .unwrap();
     }
     pool.execute("PRAGMA foreign_keys = ON").await.unwrap();
     pool.execute(sqlx::raw_sql(
@@ -375,11 +387,12 @@ async fn organization_schedule_upgrade_preserves_user_history_with_foreign_keys_
          VALUES('old-run','old','2026-02-01','error','Actual error','2026-02-01');"
     )).await.unwrap();
     pool.execute(sqlx::raw_sql(
-        &migrations
+        migrations
             .iter()
             .find(|migration| migration.version == 82)
             .unwrap()
-            .sql,
+            .sql
+            .clone(),
     ))
     .await
     .unwrap();
@@ -439,7 +452,9 @@ async fn dot_background_upgrade_preserves_existing_triggers_and_terminal_history
         .iter()
         .filter(|migration| migration.version < 82)
     {
-        pool.execute(sqlx::raw_sql(&migration.sql)).await.unwrap();
+        pool.execute(sqlx::raw_sql(migration.sql.clone()))
+            .await
+            .unwrap();
     }
     pool.execute(sqlx::raw_sql(
         "INSERT INTO users(id,email,created_at,updated_at) VALUES('owner','owner@example.test','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
@@ -455,20 +470,24 @@ async fn dot_background_upgrade_preserves_existing_triggers_and_terminal_history
     pool.execute("PRAGMA foreign_keys = ON").await.unwrap();
     let mut historical_snapshots = Vec::new();
     for table in ["webhooks", "webhook_runs"] {
-        let columns: Vec<String> = sqlx::query(&format!("PRAGMA table_info({table})"))
-            .fetch_all(&pool)
-            .await
-            .unwrap()
-            .iter()
-            .map(|row| row.get("name"))
-            .collect();
+        let columns: Vec<String> =
+            sqlx::query(sqlx::AssertSqlSafe(format!("PRAGMA table_info({table})")))
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+                .iter()
+                .map(|row| row.get("name"))
+                .collect();
         let fields = columns
             .iter()
             .map(|column| format!("'{column}',{column}"))
             .collect::<Vec<_>>()
             .join(",");
         let query = format!("SELECT json_object({fields}) FROM {table}");
-        let before: String = sqlx::query_scalar(&query).fetch_one(&pool).await.unwrap();
+        let before: String = sqlx::query_scalar(sqlx::AssertSqlSafe(&*query))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         historical_snapshots.push((query, before));
     }
     let migrations = sqlx::migrate!("./migrations");
@@ -476,9 +495,14 @@ async fn dot_background_upgrade_preserves_existing_triggers_and_terminal_history
         .iter()
         .find(|migration| migration.version == 82)
         .unwrap();
-    pool.execute(sqlx::raw_sql(&migration.sql)).await.unwrap();
+    pool.execute(sqlx::raw_sql(migration.sql.clone()))
+        .await
+        .unwrap();
     for (query, before) in historical_snapshots {
-        let after: String = sqlx::query_scalar(&query).fetch_one(&pool).await.unwrap();
+        let after: String = sqlx::query_scalar(sqlx::AssertSqlSafe(&*query))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         assert_eq!(after, before);
     }
     let hook = sqlx::query(
@@ -502,16 +526,17 @@ async fn dot_background_upgrade_preserves_existing_triggers_and_terminal_history
             .is_none()
     );
     for table in ["scheduled_actions", "webhooks"] {
-        let dot: Option<String> = sqlx::query_scalar(&format!("SELECT dot_id FROM {table}"))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+        let dot: Option<String> =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT dot_id FROM {table}")))
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert!(dot.is_none());
     }
     for table in ["scheduled_runs", "webhook_runs"] {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT status, assistant_turn_id, tools_enabled, history_limit FROM {table}"
-        ))
+        )))
         .fetch_one(&pool)
         .await
         .unwrap();

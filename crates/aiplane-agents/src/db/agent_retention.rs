@@ -60,10 +60,10 @@ pub async fn idle_conversations(
     principal_id: &str,
     idle_before: Timestamp,
 ) -> Result<Vec<Conversation>, DbError> {
-    let candidates: Vec<(String, String)> = sqlx::query_as(&format!(
+    let candidates: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT id, updated_at FROM chat_sessions
          WHERE principal_id = ? AND {ROOT_AT_REST}"
-    ))
+    )))
     .bind(principal_id)
     .fetch_all(pool)
     .await?;
@@ -128,10 +128,10 @@ pub async fn delete_conversation(
     idle_before: Timestamp,
 ) -> Result<bool, DbError> {
     let mut tx = WriteTx::begin(pool).await?;
-    let updated: Option<String> = sqlx::query_scalar(&format!(
+    let updated: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT updated_at FROM chat_sessions
          WHERE id = ? AND principal_id = ? AND {ROOT_AT_REST}"
-    ))
+    )))
     .bind(&conversation.root)
     .bind(principal_id)
     .fetch_optional(&mut *tx)
@@ -211,7 +211,10 @@ mod tests {
     }
 
     async fn count(pool: &Pool, sql: &str) -> i64 {
-        sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .fetch_one(pool)
+            .await
+            .unwrap()
     }
 
     async fn visitor_conversation(pool: &Pool, agent: &str, key: &str, hash: &str) -> String {

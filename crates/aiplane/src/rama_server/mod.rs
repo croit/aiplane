@@ -33,6 +33,7 @@ pub mod sandbox_api;
 pub mod security_headers;
 pub mod setup_api;
 pub mod spa;
+pub mod trailing_slash;
 pub(crate) mod translated;
 
 pub use aiplane_api::pages;

@@ -187,7 +187,7 @@ async fn token_capability_route_persists_auto_and_rejects_ungranted_keys() {
     let request = |states: serde_json::Value| {
         Request::builder()
             .method(Method::PUT)
-            .uri(&uri)
+            .uri(uri.as_str())
             .header("cookie", format!("id={cookie}"))
             .header("content-type", "application/json")
             .body(Body::from(

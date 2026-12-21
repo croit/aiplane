@@ -387,7 +387,7 @@ async fn walk(
           ORDER BY seq LIMIT ?"
     );
     loop {
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(&*sql))
             .bind(key)
             .bind(expected)
             .bind(VERIFY_BATCH)
