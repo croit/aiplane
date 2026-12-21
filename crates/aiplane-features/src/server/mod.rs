@@ -16,6 +16,7 @@ pub mod ocr;
 pub mod pdf;
 pub mod push;
 pub mod rag;
+mod s3;
 pub mod search_settings;
 pub mod skills;
 pub mod speech;

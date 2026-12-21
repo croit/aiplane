@@ -32,13 +32,12 @@ uuid = { workspace = true }
 rand = { workspace = true }
 base64 = "0.23"
 tempfile = { workspace = true }
-# Chat-attachment uploader (S3 or S3-compatible).
-rust-s3 = { workspace = true }
 # Web Push: VAPID signing (P-256 ECDSA) + RFC 8291 payload encryption
 # (P-256 ECDH -> HKDF-SHA256 -> AES-128-GCM).
 aes-gcm = "0.11"
 p256 = { version = "0.14", features = ["ecdh"] }
 hkdf = "0.13"
+hmac = { workspace = true }
 sha2 = { workspace = true }
 sha1 = "0.11"
 data-encoding = "2.11"
@@ -82,9 +81,3 @@ tempfile = { workspace = true }
 
 [lints]
 workspace = true
-
-# cargo-machete scans for the *crate* name; `rust-s3`'s library is `s3`
-# (`use s3::Bucket`), so it reads as unused. Verified by removal: dropping it
-# fails the build.
-[package.metadata.cargo-machete]
-ignored = ["rust-s3"]

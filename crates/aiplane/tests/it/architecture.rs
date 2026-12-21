@@ -351,6 +351,10 @@ const OUTBOUND_CLIENTS: &[Allowed] = &[
         why: "operator-configured: the ComfyUI server",
     },
     Allowed {
+        path: "aiplane-features/src/server/s3.rs",
+        why: "operator-configured: chat-attachment bucket; redirects would invalidate the signature",
+    },
+    Allowed {
         path: "aiplane-tools/src/search_web.rs",
         why: "operator-configured: the search provider (SearXNG URL or a fixed API host)",
     },

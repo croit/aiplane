@@ -24,15 +24,15 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use s3::Bucket;
-use s3::creds::Credentials;
-use s3::error::S3Error;
-use s3::region::Region;
+use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE};
+use reqwest::{Method, Response, StatusCode};
 use session_core::db as chat_db;
 use thiserror::Error;
 use tokio::sync::Mutex;
 
 use aiplane_core::server::config::S3Config;
+
+use super::s3::{self, Operation};
 
 /// The largest image or other binary payload a tool or a generator hands
 /// on — inline to the model, or stored as a chat attachment: phone photos
@@ -61,10 +61,51 @@ pub enum AttachmentError {
     /// credentials may not list).
     #[error("no attachment `{0}` in the object store")]
     NotFound(String),
-    #[error("s3 client: {0}")]
-    Client(#[from] S3Error),
-    #[error("s3 credentials: {0}")]
-    Credentials(#[from] s3::creds::error::CredentialsError),
+    #[error("cannot build S3 {method} for `{key}`: {reason}; check Attachments at /admin/settings")]
+    S3Target {
+        method: Method,
+        key: String,
+        reason: String,
+    },
+    #[error(
+        "S3 {method} for `{key}` failed: {source}; check the attachment endpoint at /admin/settings"
+    )]
+    S3Transport {
+        method: Method,
+        key: String,
+        #[source]
+        source: reqwest::Error,
+    },
+    #[error(
+        "S3 {method} for `{key}` returned HTTP {status}; check the attachment endpoint and credentials at /admin/settings"
+    )]
+    S3Status {
+        method: Method,
+        key: String,
+        status: StatusCode,
+    },
+    #[error(
+        "cannot read the S3 {method} response for `{key}`: {source}; check the attachment endpoint at /admin/settings"
+    )]
+    S3Body {
+        method: Method,
+        key: String,
+        #[source]
+        source: aiplane_core::server::capped_read::CappedReadError,
+    },
+    #[error(
+        "S3 COPY (PUT) for `{key}` returned an error in its HTTP 200 response; check bucket permissions and the attachment credentials at /admin/settings"
+    )]
+    S3Copy { key: String },
+    #[error(
+        "S3 PUT for `{key}` timed out after 30s; check the attachment endpoint at /admin/settings and retry"
+    )]
+    UploadTimeout { key: String },
+    #[error("cannot {operation}: {detail}; check the gateway database and retry")]
+    Database {
+        operation: &'static str,
+        detail: String,
+    },
 }
 
 /// One attachment ready to ship: filename + mime + size. The
@@ -93,25 +134,15 @@ pub async fn upload(
     if filename.is_empty() || filename.contains('/') {
         return Err(AttachmentError::BadFilename(filename.to_string()));
     }
-    let bucket = open_bucket(cfg)?;
     let key = object_key(&cfg.key_prefix, turn_id, filename);
     let total = bytes.len() as u64;
 
-    let res = tokio::time::timeout(
-        UPLOAD_TIMEOUT,
-        bucket.put_object_with_content_type(&key, &bytes, mime),
-    )
-    .await;
-    match res {
-        Ok(Ok(_)) => {}
-        Ok(Err(err)) => return Err(AttachmentError::Client(err)),
-        Err(_) => {
-            return Err(AttachmentError::Client(S3Error::Io(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                "upload timed out after 30s",
-            ))));
-        }
-    }
+    tokio::time::timeout(UPLOAD_TIMEOUT, async {
+        let response = s3::send(cfg, &key, Operation::Upload { mime, bytes }).await?;
+        s3::read_body(response, Method::PUT, &key).await
+    })
+    .await
+    .map_err(|_| AttachmentError::UploadTimeout { key })??;
 
     Ok(UploadOutcome {
         filename: filename.to_string(),
@@ -150,14 +181,17 @@ pub async fn copy_object_as(
             return Err(AttachmentError::BadFilename(name.to_string()));
         }
     }
-    let bucket = open_bucket(cfg)?;
     let from = object_key(&cfg.key_prefix, from_turn, from_filename);
     let to = object_key(&cfg.key_prefix, to_turn, to_filename);
-    let status = bucket.copy_object_internal(&from, &to).await?;
-    if !(200..300).contains(&status) {
-        return Err(AttachmentError::Client(S3Error::Io(std::io::Error::other(
-            format!("s3 COPY returned status {status}"),
-        ))));
+    let response = s3::send(cfg, &to, Operation::Copy { source: &from }).await?;
+    let status = response.status();
+    let body = s3::read_body(response, Method::PUT, &to).await?;
+    if status == StatusCode::OK
+        && body
+            .windows(b"<Error>".len())
+            .any(|part| part == b"<Error>")
+    {
+        return Err(AttachmentError::S3Copy { key: to });
     }
     Ok(())
 }
@@ -175,20 +209,16 @@ pub async fn head(
     if filename.is_empty() || filename.contains('/') {
         return Err(AttachmentError::BadFilename(filename.to_string()));
     }
-    let bucket = open_bucket(cfg)?;
     let key = object_key(&cfg.key_prefix, turn_id, filename);
-    let (meta, status) = bucket.head_object(&key).await?;
-    if !(200..300).contains(&status) {
-        return Err(AttachmentError::Client(S3Error::Io(std::io::Error::other(
-            format!("s3 HEAD returned status {status}"),
-        ))));
-    }
+    let response = s3::send(cfg, &key, Operation::Head).await?;
     Ok(UploadOutcome {
         filename: filename.to_string(),
-        mime: meta
-            .content_type
-            .unwrap_or_else(|| "application/octet-stream".to_string()),
-        bytes: meta.content_length.unwrap_or_default().max(0) as u64,
+        mime: content_type(&response),
+        bytes: response
+            .headers()
+            .get(CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok()?.parse().ok())
+            .unwrap_or_default(),
     })
 }
 
@@ -201,44 +231,10 @@ pub async fn delete(cfg: &S3Config, turn_id: &str, filename: &str) -> Result<(),
     if filename.is_empty() || filename.contains('/') {
         return Err(AttachmentError::BadFilename(filename.to_string()));
     }
-    let bucket = open_bucket(cfg)?;
     let key = object_key(&cfg.key_prefix, turn_id, filename);
-    let resp = bucket
-        .delete_object(&key)
-        .await
-        .map_err(AttachmentError::Client)?;
-    let status = resp.status_code();
-    // A bucket whose credentials may get but not list objects (the usual
-    // least-privilege policy) answers a missing key with 403, not 404. Logged,
-    // because a 403 on every object means the credentials are wrong instead.
-    if status == 403 {
-        tracing::warn!(%key, "s3 GET answered 403; treating the attachment as missing");
-    }
-    if matches!(status, 403 | 404) {
-        return Err(AttachmentError::NotFound(key));
-    }
-    if !(200..300).contains(&status) {
-        return Err(AttachmentError::Client(S3Error::Io(std::io::Error::other(
-            format!("s3 DELETE returned status {status}"),
-        ))));
-    }
+    let response = s3::send(cfg, &key, Operation::Delete).await?;
+    s3::read_body(response, Method::DELETE, &key).await?;
     Ok(())
-}
-
-fn open_bucket(cfg: &S3Config) -> Result<Bucket, AttachmentError> {
-    let access = cfg
-        .access_key()
-        .ok_or_else(|| AttachmentError::MissingCredential("chat.s3.access_key".into()))?;
-    let secret = cfg
-        .secret_key()
-        .ok_or_else(|| AttachmentError::MissingCredential("chat.s3.secret_key".into()))?;
-    let creds = Credentials::new(Some(&access), Some(&secret), None, None, None)?;
-    let region = Region::Custom {
-        region: cfg.region.clone(),
-        endpoint: cfg.endpoint.clone(),
-    };
-    let bucket = Bucket::new(&cfg.bucket, region, creds)?.with_path_style();
-    Ok(*bucket)
 }
 
 /// Object key inside the bucket: `<key_prefix>/<turn_id>/<filename>`.
@@ -267,7 +263,7 @@ pub struct FetchedAttachment {
 
 /// GET the object at `<key_prefix>/<turn_id>/<filename>` and return
 /// the raw bytes + content-type. Errors with [`AttachmentError::NotFound`]
-/// when the store has no such object and [`AttachmentError::Client`] for any
+/// when the store has no such object and [`AttachmentError::S3Status`] for any
 /// other non-2xx response, so a caller can tell a missing file from a failing
 /// store.
 pub async fn fetch(
@@ -278,37 +274,20 @@ pub async fn fetch(
     if filename.is_empty() || filename.contains('/') {
         return Err(AttachmentError::BadFilename(filename.to_string()));
     }
-    let bucket = open_bucket(cfg)?;
     let key = object_key(&cfg.key_prefix, turn_id, filename);
-    let resp = bucket
-        .get_object(&key)
-        .await
-        .map_err(AttachmentError::Client)?;
-    let status = resp.status_code();
-    // A bucket whose credentials may get but not list objects (the usual
-    // least-privilege policy) answers a missing key with 403, not 404. Logged,
-    // because a 403 on every object means the credentials are wrong instead.
-    if status == 403 {
-        tracing::warn!(%key, "s3 GET answered 403; treating the attachment as missing");
-    }
-    if matches!(status, 403 | 404) {
-        return Err(AttachmentError::NotFound(key));
-    }
-    if !(200..300).contains(&status) {
-        return Err(AttachmentError::Client(S3Error::Io(std::io::Error::other(
-            format!("s3 GET returned status {status}"),
-        ))));
-    }
-    let mime = resp
+    let response = s3::send(cfg, &key, Operation::Get).await?;
+    let mime = content_type(&response);
+    let bytes = s3::read_body(response, Method::GET, &key).await?;
+    Ok(FetchedAttachment { bytes, mime })
+}
+
+fn content_type(response: &Response) -> String {
+    response
         .headers()
-        .into_iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
-        .map(|(_, v)| v)
-        .unwrap_or_else(|| "application/octet-stream".to_string());
-    Ok(FetchedAttachment {
-        bytes: resp.to_vec(),
-        mime,
-    })
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_owned()
 }
 
 /// One attachment discovered in a session's turns, addressed by the
@@ -399,7 +378,10 @@ async fn session_turns(
 ) -> Result<Vec<chat_db::TurnWithTools>, AttachmentError> {
     chat_db::list_turns(db, session_id)
         .await
-        .map_err(|e| AttachmentError::Client(S3Error::Io(std::io::Error::other(e.to_string()))))
+        .map_err(|error| AttachmentError::Database {
+            operation: "list attachment turns",
+            detail: error.to_string(),
+        })
 }
 
 /// Every attachment referenced anywhere in a session's turns. The
@@ -792,7 +774,10 @@ pub async fn reserve_filename(
     let mut taken = reservations.lock().await;
     let existing = chat_db::get_content(db, turn_id)
         .await
-        .map_err(|e| AttachmentError::Client(S3Error::Io(std::io::Error::other(e.to_string()))))?
+        .map_err(|error| AttachmentError::Database {
+            operation: "reserve the attachment filename",
+            detail: error.to_string(),
+        })?
         .unwrap_or_default();
     let mut used = session_core::attachments::existing_filenames(&existing);
     used.extend(taken.iter().cloned());
@@ -817,7 +802,10 @@ pub async fn reserve_basename(
     let mut taken = reservations.lock().await;
     let existing = chat_db::get_content(db, turn_id)
         .await
-        .map_err(|e| AttachmentError::Client(S3Error::Io(std::io::Error::other(e.to_string()))))?
+        .map_err(|error| AttachmentError::Database {
+            operation: "reserve the attachment basename",
+            detail: error.to_string(),
+        })?
         .unwrap_or_default();
     let mut used = session_core::attachments::existing_filenames(&existing);
     used.extend(taken.iter().cloned());
@@ -910,7 +898,7 @@ pub fn proxy_url(turn_id: &str, filename: &str) -> String {
 /// `#` / `%` don't punch out of the URL path. Conservative encoding
 /// per RFC 3986 unreserved set; the upload path already rejects `/`
 /// so the segment is one path component.
-fn urlencode_path_segment(s: &str) -> String {
+pub(super) fn urlencode_path_segment(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         let unreserved = b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~');
@@ -1254,6 +1242,195 @@ mod tests {
             .filter(|r| r.method.as_str() == "DELETE")
             .map(|r| r.url.path().to_string())
             .collect()
+    }
+
+    #[tokio::test]
+    async fn a_bucket_that_never_answers_is_given_up_on() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("HEAD"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(super::super::s3::REQUEST_TIMEOUT + Duration::from_secs(5)),
+            )
+            .mount(&server)
+            .await;
+        let cfg = fake_bucket(&server.uri());
+        let started = std::time::Instant::now();
+        let Err(error) = head(&cfg, "t1", "file.txt").await else {
+            panic!("a bucket that never answers must fail");
+        };
+        assert!(
+            matches!(error, AttachmentError::S3Transport { .. }),
+            "expected a transport error, got {error:?}"
+        );
+        assert!(started.elapsed() < super::super::s3::REQUEST_TIMEOUT + Duration::from_secs(4));
+    }
+
+    #[tokio::test]
+    async fn attachment_operations_send_signed_path_style_requests() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        const EMPTY_HASH: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        const ABC_HASH: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let server = MockServer::start().await;
+        let mut cfg = fake_bucket(&format!("{}/", server.uri()));
+        cfg.key_prefix = "chat/files".into();
+        let source = "/b/chat/files/t1/r%C3%A9sum%C3%A9%20%2B%3D.txt";
+        let destination = "/b/chat/files/t2/file.txt";
+        let cases = [
+            (
+                "PUT",
+                source,
+                ResponseTemplate::new(200),
+                ABC_HASH,
+                Some("content-type;"),
+            ),
+            (
+                "PUT",
+                destination,
+                ResponseTemplate::new(200),
+                EMPTY_HASH,
+                Some("x-amz-copy-source;"),
+            ),
+            (
+                "HEAD",
+                destination,
+                ResponseTemplate::new(200)
+                    .insert_header("Content-Type", "text/plain")
+                    .insert_header("Content-Length", "3"),
+                EMPTY_HASH,
+                None,
+            ),
+            (
+                "GET",
+                destination,
+                ResponseTemplate::new(200)
+                    .insert_header("Content-Type", "text/plain")
+                    .set_body_bytes(b"abc"),
+                EMPTY_HASH,
+                None,
+            ),
+            (
+                "DELETE",
+                destination,
+                ResponseTemplate::new(204),
+                EMPTY_HASH,
+                None,
+            ),
+        ];
+        for (verb, object, response, _, _) in &cases {
+            Mock::given(method(*verb))
+                .and(path(*object))
+                .respond_with(response.clone())
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+
+        let filename = "résumé +=.txt";
+        let uploaded = upload(&cfg, "t1", filename, "text/plain", b"abc".to_vec())
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                uploaded.filename.as_str(),
+                uploaded.mime.as_str(),
+                uploaded.bytes
+            ),
+            (filename, "text/plain", 3)
+        );
+        copy_object_as(&cfg, "t1", filename, "t2", "file.txt")
+            .await
+            .unwrap();
+        let meta = head(&cfg, "t2", "file.txt").await.unwrap();
+        assert_eq!(
+            (meta.filename.as_str(), meta.mime.as_str(), meta.bytes),
+            ("file.txt", "text/plain", 3)
+        );
+        let fetched = fetch(&cfg, "t2", "file.txt").await.unwrap();
+        assert_eq!(fetched.mime, "text/plain");
+        assert_eq!(fetched.bytes, b"abc");
+        delete(&cfg, "t2", "file.txt").await.unwrap();
+        assert_eq!(deleted_keys(&server).await, [destination]);
+
+        let requests = server.received_requests().await.unwrap();
+        for (request, (verb, object, _, hash, extra)) in requests.iter().zip(cases) {
+            assert_eq!(request.method.as_str(), verb);
+            assert_eq!(request.url.path(), object);
+            let header = |name| request.headers[name].to_str().unwrap();
+            let date = header("x-amz-date");
+            let auth = header("authorization");
+            assert!(auth.starts_with(&format!(
+                "AWS4-HMAC-SHA256 Credential=ak/{}/us-east-1/s3/aws4_request, SignedHeaders=",
+                &date[..8],
+            )));
+            let signed = auth
+                .split_once("SignedHeaders=")
+                .unwrap()
+                .1
+                .split_once(", ")
+                .unwrap()
+                .0;
+            let expected = match extra {
+                Some("content-type;") => "content-type;host;x-amz-content-sha256;x-amz-date",
+                Some(_) => "host;x-amz-content-sha256;x-amz-copy-source;x-amz-date",
+                None => "host;x-amz-content-sha256;x-amz-date",
+            };
+            assert_eq!(signed, expected);
+            assert_eq!(header("x-amz-content-sha256"), hash);
+        }
+        assert_eq!(requests[0].headers["content-type"], "text/plain");
+        assert_eq!(requests[0].body, b"abc");
+        assert_eq!(requests[1].headers["x-amz-copy-source"], source);
+    }
+
+    #[tokio::test]
+    async fn attachment_reads_and_deletes_map_forbidden_and_missing_objects() {
+        use wiremock::matchers::path;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let cfg = fake_bucket(&server.uri());
+        for (filename, status) in [("forbidden.txt", 403), ("missing.txt", 404)] {
+            let key = format!("chat/t/{filename}");
+            Mock::given(path(format!("/b/{key}")))
+                .respond_with(ResponseTemplate::new(status))
+                .expect(2)
+                .mount(&server)
+                .await;
+            assert!(
+                matches!(fetch(&cfg, "t", filename).await, Err(AttachmentError::NotFound(found)) if found == key)
+            );
+            assert!(
+                matches!(delete(&cfg, "t", filename).await, Err(AttachmentError::NotFound(found)) if found == key)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn attachment_copy_rejects_an_error_in_a_successful_response() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let cfg = fake_bucket(&server.uri());
+        Mock::given(method("PUT"))
+            .and(path("/b/chat/t2/file.txt"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                "\n<Error><Code>InternalError</Code></Error>",
+                "application/xml",
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        assert!(matches!(
+            copy_object(&cfg, "t1", "t2", "file.txt").await,
+            Err(AttachmentError::S3Copy { key }) if key == "chat/t2/file.txt"
+        ));
     }
 
     #[tokio::test]
