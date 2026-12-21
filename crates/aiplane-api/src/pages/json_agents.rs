@@ -179,25 +179,27 @@ pub(super) async fn agent_by_id(
 /// For the `/api/v0/system-principals` routes. An agent's principal needs a
 /// share on the agent, as on `/api/v0/agents`. Any other principal belongs to
 /// whoever created it: only they or an admin may see or change it, so one
-/// manager can never work with what another manager granted.
+/// manager can never work with what another manager granted. Returns whether
+/// the visible principal belongs to an agent.
 pub(crate) async fn guard_principal(
     state: &RamaState,
     user: &users::User,
     principal: &sp_db::PrincipalRow,
     need: Access,
     lang: Lang,
-) -> Result<(), Response> {
+) -> Result<bool, Response> {
     if agents_db::get(&state.db, &principal.id)
         .await
         .map_err(internal)?
         .is_some()
     {
         if !state.rbac.can_manage_agents(&group_ids(state, user)) {
-            return require_held(None, &principal.id, need).map(|_| ());
+            return require_held(None, &principal.id, need).map(|_| true);
         }
-        return access(state, user, &principal.id, need).await.map(|_| ());
+        return access(state, user, &principal.id, need).await.map(|_| true);
     }
-    super::json_principals::guard_standalone_principal(&state.rbac, user, principal, lang)
+    super::json_principals::guard_standalone_principal(&state.rbac, user, principal, lang)?;
+    Ok(false)
 }
 
 pub(super) fn parse_spec(text: &str) -> Value {

@@ -294,7 +294,8 @@ a selected credential is separate from the principal's Connector grant.
 kind: standalone principals require creator or administrator access with
 that permission; agent principals require `can_manage_agents` and the
 appropriate `read` or `write` share. The list includes both kinds the caller
-can read and returns 403 when neither permission is held. `GET /api/v0/me`
+can read, identifies agent principals with `is_agent`, and returns 403 when
+neither permission is held. `GET /api/v0/me`
 reports `can_manage_system_tokens`; omitting it in
 `PUT /api/v0/admin/groups` preserves the group's setting. Principal and token
 views expose `created_by` and nullable `created_by_email` and `created_by_name`.

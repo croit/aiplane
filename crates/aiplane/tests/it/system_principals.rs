@@ -1092,6 +1092,7 @@ async fn standalone_management_is_independent_of_agent_management() {
         assert_eq!(rows.len(), 1, "{list}");
         if enabled {
             assert_eq!(rows[0]["name"], "my-ci");
+            assert_eq!(rows[0]["is_agent"], false);
             let own = rows[0]["id"].as_str().unwrap();
             assert_eq!(
                 fx.get(&fx.manager, &format!("{path}/{own}")).await.0,
@@ -1127,6 +1128,7 @@ async fn standalone_management_is_independent_of_agent_management() {
             );
         } else {
             assert_eq!(rows[0]["id"], agent_id);
+            assert_eq!(rows[0]["is_agent"], true);
             assert_eq!(
                 fx.get(&fx.manager, &format!("{path}/{hidden}")).await.0,
                 StatusCode::NOT_FOUND

@@ -34,13 +34,12 @@ for other groups and grants no models, connectors or tools. The saved
 flag is `can_manage_system_tokens`. Revoking it removes management
 access; issued standalone tokens continue to use their principal's
 grants until they expire or are revoked, or the principal is disabled.
-See [system principals and tokens](../auth.md#system-principals-and-gws_-tokens).
-Through that API, non-admin managers can assign a system token a priority up
-to their inherited request priority; administrators can assign any priority.
-Clearing it makes the token use the gateway default.
-New system tokens start with gateway tools On; personal tokens default to Off.
-Use the same management API to turn the master switch off or set individual
-granted capabilities to Off, On or Auto.
+Manage them from **Workspace → System tokens** (`/system-tokens`), outside the
+admin area. Administrators can see and manage every standalone principal.
+The principal belongs to the system; its creator and each token's issuer are
+recorded for attribution, and the token is not bound to either person's access.
+See the [user workflow](../guide/account-and-usage.md#manage-system-tokens)
+and the [management API](../auth.md#management-api).
 
 The **Agent environment** switch grants `can_use_agent_environment`: members can
 turn on the persistent environment of their own personal agents, run their tools

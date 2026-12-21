@@ -267,6 +267,7 @@ async fn cached_creator_fields(
 pub struct PrincipalWithGrants {
     #[serde(flatten)]
     pub principal: PrincipalView,
+    pub is_agent: bool,
     pub grants: Vec<GrantView>,
 }
 
@@ -449,18 +450,20 @@ pub async fn list(State(state): State<Arc<RamaState>>, req: Request) -> Response
     };
     let mut out = Vec::with_capacity(rows.len());
     for p in &rows {
-        if let Err(resp) = guard_principal(&state, &manager, p, Access::Read, lang).await {
-            if matches!(resp.status(), StatusCode::NOT_FOUND | StatusCode::FORBIDDEN) {
+        let is_agent = match guard_principal(&state, &manager, p, Access::Read, lang).await {
+            Ok(is_agent) => is_agent,
+            Err(resp) if matches!(resp.status(), StatusCode::NOT_FOUND | StatusCode::FORBIDDEN) => {
                 continue;
             }
-            return resp;
-        }
+            Err(resp) => return resp,
+        };
         let grants = match GrantView::load(&state.db, &p.id).await {
             Ok(g) => g,
             Err(err) => return internal(err),
         };
         out.push(PrincipalWithGrants {
             principal: or_return!(PrincipalView::load(&state, p).await),
+            is_agent,
             grants,
         });
     }
@@ -510,6 +513,7 @@ pub async fn create(State(state): State<Arc<RamaState>>, req: Request) -> Respon
             CreatedPrincipal {
                 principal: PrincipalWithGrants {
                     principal: PrincipalView::of(&p, Some(manager)),
+                    is_agent: false,
                     grants: Vec::new(),
                 },
             },

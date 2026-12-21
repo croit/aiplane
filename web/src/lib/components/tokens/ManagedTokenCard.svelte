@@ -9,7 +9,7 @@
 	import LimitBars from '#lib/components/usage/LimitBars.svelte';
 	import TokenModelPicker from './TokenModelPicker.svelte';
 	import { n, t } from '#lib/i18n.svelte.js';
-	import { daysUntilExpiry, quotaChanges, quotaUsed, tokenDate, type ManagedToken, type NewQuota } from '#lib/tokens.js';
+	import { daysUntilExpiry, quotaChanges, quotaUsed, tokenCapabilityKey, tokenDate, type ManagedToken, type NewQuota } from '#lib/tokens.js';
 	import { selectionSummary, type TokenModel } from '#lib/token-models.js';
 	import { limitPercent, usageCost, usageInteger } from '#lib/usage.js';
 	import type { UsageLimit } from '#lib/usage-types.js';
@@ -80,12 +80,8 @@
 	const visibleQuotas = $derived(token.quotas.filter((quota) => keptQuotas.includes(quota.id) || quota.managed_by === 'admin'));
 	const pickerCapabilities = $derived(capabilities.map((capability): ChatCapability => ({
 		...capability,
-		state: toolStates[stateKey(capability)] ?? (capability.kind === 'skill' || capability.group === 'integrations' ? 'off' : 'auto')
+		state: toolStates[tokenCapabilityKey(capability)] ?? (capability.kind === 'skill' || capability.group === 'integrations' ? 'off' : 'auto')
 	})));
-
-	function stateKey(capability: Pick<ChatCapability, 'kind' | 'key'>): string {
-		return capability.kind === 'skill' ? `skill:${capability.key}` : capability.key;
-	}
 
 	function open(which: 'models' | 'tools' | 'budget' | 'priority') {
 		restrict = token.owner_models !== null;
@@ -132,8 +128,8 @@
 
 	async function setCapability(capability: ChatCapability, state: ChatCapability['state']) {
 		const states = { ...toolStates };
-		if (state === 'auto' && capability.kind === 'tool' && capability.group !== 'integrations') delete states[stateKey(capability)];
-		else states[stateKey(capability)] = state;
+		if (state === 'auto' && capability.kind === 'tool' && capability.group !== 'integrations') delete states[tokenCapabilityKey(capability)];
+		else states[tokenCapabilityKey(capability)] = state;
 		toolStates = states;
 	}
 

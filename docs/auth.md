@@ -176,7 +176,7 @@ leaves it unchanged. `GET /api/v0/me` reports the resolved permissions.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET  | `/api/v0/system-principals` | List visible principals of either kind with their grants; 403 if neither permission is held |
+| GET  | `/api/v0/system-principals` | List visible principals of either kind with `is_agent` and their grants; 403 if neither permission is held |
 | POST | `/api/v0/system-principals` | Create a standalone principal `{name, display?, description?}` — 201, 409 on a taken name |
 | GET  | `/api/v0/system-principals/{id}` | Principal, grants, tokens (never a hash or plaintext), audit trail |
 | POST | `/api/v0/system-principals/{id}/disable` | Disable and revoke every token |
@@ -269,7 +269,10 @@ what this process cannot see: a skill directory edited on disk, a second
 gateway writing the same database. The token's `last_used_at` is written at
 most once a minute per token (`TOUCH_EVERY`).
 
-A principal that is not an agent has no SPA screen; it is managed through this API. An agent's principal is managed from the agent's workbench.
+Manage standalone principals and their tokens from **Workspace → System
+tokens** (`/system-tokens`). The page shows each principal's creator, grants,
+tokens and activity trail. An agent's principal is managed from the agent's
+workbench. See [Manage system tokens](guide/account-and-usage.md#manage-system-tokens).
 
 ## Embed keys (`gwe_`) and visitor tokens (`gwv_`)
 

@@ -4,7 +4,7 @@ import test from 'node:test';
 import type { Grant } from './agents.ts';
 import { emptyPlan, isEmpty, plannedGrants, stageGrant, stageRevoke } from './agent-grant-plan.ts';
 
-const g = (kind: Grant['kind'], ref: string): Grant => ({ kind, ref, granted_by: 'admin', granted_at: '' });
+const g = (kind: Grant['kind'], ref: string): Grant => ({ kind, ref, granted_by: 'admin', granted_by_name: null, granted_by_email: null, granted_at: '' });
 const held = [g('model', 'chat'), g('tool', 'search_web')];
 
 test('staging a grant does nothing for one already held, and adds it once otherwise', () => {
