@@ -81,8 +81,8 @@
 	{:else}
 		<ul class="flex flex-col gap-3">
 			{#each items as item (item.id)}
-				{@const heading = itemHeading(item)}
-				{@const link = itemLink(item)}
+				{const heading = $derived(itemHeading(item))}
+				{const link = $derived(itemLink(item))}
 				<li>
 					<SuspensionCard
 						id="inbox-item-{item.id}"

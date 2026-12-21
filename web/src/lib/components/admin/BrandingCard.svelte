@@ -78,7 +78,7 @@
 		{#if notice}<div class="alert alert-success py-2 text-sm"><span>{notice}</span></div>{/if}
 		<div class="flex flex-col gap-4">
 			{#each slots as slot (slot)}
-				{@const set = slot === 'light' ? light : dark}
+				{const set = $derived(slot === 'light' ? light : dark)}
 				<div class="flex flex-col gap-2 rounded-box border border-base-300 p-3 sm:flex-row sm:items-center">
 					<div class="flex h-14 w-40 shrink-0 items-center justify-center overflow-hidden rounded bg-base-200">
 						{#if set}

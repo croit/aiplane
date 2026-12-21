@@ -96,8 +96,8 @@
 			{#if shown.length > 0}
 				<ul class="divide-y divide-base-300/60">
 					{#each shown as item (capabilityId(item))}
-						{@const about = descriptionOf(item)}
-						{@const link = editLink(item)}
+						{const about = $derived(descriptionOf(item))}
+						{const link = $derived(editLink(item))}
 						<li class="flex flex-col gap-3 py-4 sm:flex-row sm:items-center">
 							<div class="min-w-0 flex-1">
 								<h4 class="font-medium">{item.title}</h4>

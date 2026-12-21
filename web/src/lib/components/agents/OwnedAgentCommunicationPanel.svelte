@@ -110,8 +110,8 @@
 					<h3 class="font-medium">{t(`agent-communication-${direction}`)}</h3>
 					<ul class="max-h-80 space-y-2 overflow-y-auto">
 						{#each peers as peer (peer.agent.id)}
-							{@const decision = communicationDecision(peer, direction)}
-							{@const key = rowKey(peer, direction)}
+							{const decision = $derived(communicationDecision(peer, direction))}
+							{const key = $derived(rowKey(peer, direction))}
 							<li class="rounded-box border border-base-300 p-3">
 								<label class="flex items-start gap-2">
 									<input type="checkbox" class="checkbox checkbox-sm mt-0.5 shrink-0" checked={enabled(peer, direction)} disabled={!canManage || saving || organizationControl(peer, direction) || (!enabled(peer, direction) && !decision.enabled && (!currentAgent.active || !peer.agent.active))} aria-label={t(`agent-communication-${direction}-aria`, { name: peer.agent.display || peer.agent.name, id: peer.agent.id })} onchange={(event) => change(peer, direction, event.currentTarget.checked)} />

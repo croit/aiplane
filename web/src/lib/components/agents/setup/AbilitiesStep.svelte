@@ -122,13 +122,13 @@
 		<div class="flex h-[36rem] flex-col overflow-hidden rounded-box border border-base-300">
 			<CapabilityBrowser items={cards.map((c) => c.item)} labelledby="agent-abilities" order={(rows) => rankCapabilities(rows, rank)} {groupLabel} searchPlaceholder={t('agents-setup-abilities-search')}>
 				{#snippet control(item)}
-					{@const c = cardOf.get(item)}
+					{const c = $derived(cardOf.get(item))}
 					{#if c}
 						<input class="toggle toggle-primary shrink-0" type="checkbox" checked={c.on} disabled={!c.holdable} aria-label={t('tools-toggle-aria', { name: item.title })} onchange={() => toggle(c)} />
 					{/if}
 				{/snippet}
 				{#snippet detail(item)}
-					{@const c = cardOf.get(item)}
+					{const c = $derived(cardOf.get(item))}
 					{#if c && !c.holdable}
 						<span class="mt-1 flex flex-wrap items-center gap-2">
 							<StatusPill size="sm">{t('agents-setup-locked')}</StatusPill>

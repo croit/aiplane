@@ -126,8 +126,8 @@
 		<div class="flex flex-wrap items-center gap-2">
 			{#if canViewAll}
 				<div class="join">
-					<button class="btn join-item btn-sm" class:btn-active={scope === 'self'} class:btn-primary={scope === 'self'} onclick={() => void changeScope('self')}>{t('usage-toggle-mine')}</button>
-					<button class="btn join-item btn-sm" class:btn-active={scope === 'all'} class:btn-primary={scope === 'all'} onclick={() => void changeScope('all')}>{t('usage-toggle-all')}</button>
+					<button class={['btn join-item btn-sm', { 'btn-active': scope === 'self', 'btn-primary': scope === 'self' }]} onclick={() => void changeScope('self')}>{t('usage-toggle-mine')}</button>
+					<button class={['btn join-item btn-sm', { 'btn-active': scope === 'all', 'btn-primary': scope === 'all' }]} onclick={() => void changeScope('all')}>{t('usage-toggle-all')}</button>
 				</div>
 			{/if}
 			<button class="btn btn-sm" type="button" onclick={() => (planning = true)}>🎙 {t('architect-open')}</button>
@@ -202,7 +202,7 @@
 			<fieldset class="flex flex-col gap-2">
 				<legend class="label-text mb-1">{t('agents-create-for-whom')}</legend>
 				{#each kinds as option (option)}
-					<label class="flex cursor-pointer items-start gap-3 rounded-box border border-base-300 p-3" class:border-primary={kind === option}>
+					<label class={['flex cursor-pointer items-start gap-3 rounded-box border border-base-300 p-3', { 'border-primary': kind === option }]}>
 						<input id={`agent-kind-${option}`} class="radio radio-sm mt-1" type="radio" name="agent-kind" value={option} bind:group={kind} />
 						<span class="flex flex-col gap-1">
 							<span class="font-medium">{t(`agents-create-kind-${option}`)}</span>

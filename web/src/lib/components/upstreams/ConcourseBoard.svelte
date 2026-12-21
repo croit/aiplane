@@ -269,8 +269,7 @@
 
 		{#each visibleBands as band (band.key)}
 			<section
-				class="pool-band"
-				class:unassigned={!band.pool}
+				class={['pool-band', { unassigned: !band.pool }]}
 				aria-labelledby={`band-${band.key}`}
 				data-testid={`upstream-pool-${band.pool?.name ?? 'unassigned'}`}
 			>
@@ -294,7 +293,7 @@
 						<div class="pool-meta">
 							<span class="pool-stat"><span class="lamp lamp-{band.tone}"></span>{band.up}/{band.rows.length} {t('backends-status-up')}</span>
 							{#if band.models.total}
-								<span class="pool-stat" class:text-warning={band.models.serving < band.models.total}>{band.models.serving}/{band.models.total} {t('board-models-unit')}</span>
+								<span class={['pool-stat', { 'text-warning': band.models.serving < band.models.total }]}>{band.models.serving}/{band.models.total} {t('board-models-unit')}</span>
 							{/if}
 							{#if !band.openRouter}
 								<button class="btn btn-ghost btn-xs" type="button" onclick={() => { if (band.pool) onAddBackend(band.pool); }}>+ {t('upstreams-add-backend')}</button>
@@ -311,18 +310,18 @@
 				{#if band.problems.length}
 					<div class="pool-problems" role="status">
 						<span class="pool-problems-title">{t('upstreams-problems-heading')}</span>
-						<ul>{#each band.problems as problem (problem.key)}{@const message = t(problem.key, problem.params)}<li>{message}</li>{/each}</ul>
+						<ul>{#each band.problems as problem (problem.key)}{const message = $derived(t(problem.key, problem.params))}<li>{message}</li>{/each}</ul>
 					</div>
 				{/if}
 
 				{#each band.rows as row (row.key)}
-					{@const models = naturalSort(row.live?.models ?? [])}
-					{@const soleDetails = models.length === 1 ? row.live?.model_details?.[models[0]] : null}
-					{@const shown = models.slice(0, 12)}
-					{@const more = models.length - shown.length}
-					{@const activity = activityCounts(usage[row.backend.name] ?? [])}
-					{@const open = expanded === row.key}
-					<div class="board-row" class:open data-testid={`upstream-backend-${row.backend.name}`}>
+					{const models = $derived(naturalSort(row.live?.models ?? []))}
+					{const soleDetails = $derived(models.length === 1 ? row.live?.model_details?.[models[0]] : null)}
+					{const shown = $derived(models.slice(0, 12))}
+					{const more = $derived(models.length - shown.length)}
+					{const activity = $derived(activityCounts(usage[row.backend.name] ?? []))}
+					{const open = $derived(expanded === row.key)}
+					<div class={['board-row', { open }]} data-testid={`upstream-backend-${row.backend.name}`}>
 						<div class="cell cell-name">
 							<button class="row-name" type="button" aria-expanded={open} onclick={() => (expanded = open ? null : row.key)}>
 								<span class="chevron" aria-hidden="true">{open ? '▾' : '▸'}</span>
@@ -393,7 +392,7 @@
 								<span class="detail-label">{t('board-detail-models')}</span>
 								<div class="chips">
 									{#each shown as model (model)}
-										{@const details = row.live?.model_details?.[model]}
+										{const details = $derived(row.live?.model_details?.[model])}
 										<span class="flex flex-wrap items-center gap-2">
 										<a class="chip chip-link" href={`/admin/models?tab=catalog&q=${encodeURIComponent(model)}`} title={t('board-model-open-catalog')}>{model}</a>
 											<span class="text-xs text-base-content/60">
@@ -409,8 +408,8 @@
 									<span class="detail-label">{t('board-detail-aliases')}</span>
 									<div class="chips">
 										{#each row.backend.aliases as alias (alias.alias)}
-											{@const chip = aliasChip(row.backend, row.live, alias)}
-											<span class="chip" class:chip-broken={chip.broken} title={chip.title}>{chip.label}</span>
+											{const chip = $derived(aliasChip(row.backend, row.live, alias))}
+											<span class={['chip', { 'chip-broken': chip.broken }]} title={chip.title}>{chip.label}</span>
 										{/each}
 									</div>
 								{/if}
@@ -422,8 +421,8 @@
 									<span class="detail-warning">{t('backends-parallel-mismatch', { parallel: row.parallel })}</span>
 								{/if}
 								{#if (usage[row.backend.name] ?? []).length > 1}
-									{@const buckets = usage[row.backend.name] ?? []}
-									{@const maximum = Math.max(1, ...buckets)}
+									{const buckets = $derived(usage[row.backend.name] ?? [])}
+									{const maximum = $derived(Math.max(1, ...buckets))}
 									<svg class="sparkline" viewBox="0 0 88 20" aria-hidden="true"><polyline fill="none" stroke="currentColor" stroke-width="1.5" points={buckets.map((value, index) => `${index * 8},${20 - (value / maximum) * 20}`).join(' ')}></polyline></svg>
 								{/if}
 							</div>

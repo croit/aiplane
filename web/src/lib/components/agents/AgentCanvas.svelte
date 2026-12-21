@@ -151,16 +151,16 @@
 			>
 				<svg class="pointer-events-none absolute inset-0" width={graph.width} height={graph.height} aria-hidden="true">
 					{#each graph.edges as edge (edge.id)}
-						{@const from = byId.get(edge.from)!}
-						{@const to = byId.get(edge.to)!}
-						{@const hot = edgeOnPath(edge, path)}
+						{const from = $derived(byId.get(edge.from)!)}
+						{const to = $derived(byId.get(edge.to)!)}
+						{const hot = $derived(edgeOnPath(edge, path))}
 						<path d={edgePath(from, to)} class="fill-none {hot ? 'stroke-success stroke-[3]' : 'stroke-base-content/30 stroke-2'}" />
 						<circle cx={to.x} cy={to.y + to.h / 2} r="3.5" class={hot ? 'fill-success' : 'fill-base-content/40'} />
 					{/each}
 				</svg>
 
 				{#each graph.nodes as node (node.id)}
-					{@const found = problems.get(node.id) ?? []}
+					{const found = $derived(problems.get(node.id) ?? [])}
 					<button
 						type="button"
 						data-node={node.id}

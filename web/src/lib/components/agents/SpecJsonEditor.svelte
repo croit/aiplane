@@ -35,8 +35,7 @@
 <div class="space-y-3">
 	<p class="text-sm text-base-content/70">{t('agents-json-hint')}</p>
 	<textarea
-		class="textarea min-h-[28rem] w-full font-mono text-xs"
-		class:textarea-error={error}
+		class={['textarea min-h-[28rem] w-full font-mono text-xs', { 'textarea-error': error }]}
 		bind:value={text}
 		oninput={() => (applied = false)}
 		spellcheck="false"

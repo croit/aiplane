@@ -223,8 +223,8 @@
 			{:else}
 				<div class="flex flex-col gap-2">
 					{#each data.aliases as alias (alias.name)}
-						{@const served = servedTargetCount(alias)}
-						{@const total = alias.targets.length}
+						{const served = $derived(servedTargetCount(alias))}
+						{const total = $derived(alias.targets.length)}
 						<div class="rounded-box border border-base-300 px-2 py-2 sm:p-3" data-testid={`model-alias-${alias.name}`}>
 							<div class="flex flex-wrap items-center justify-between gap-2">
 								<div class="flex flex-wrap items-center gap-2">

@@ -18,9 +18,9 @@
 	{#if authType === 'static_bearer'}
 		{#if connected}<button type="button" class="btn btn-ghost btn-sm" disabled={disabled} title={t('integrations-reconnect-title')} onclick={onretry}>{t('integrations-reconnect-button')}</button>{/if}
 	{:else if onconnect}
-		<button type="button" class:btn-primary={!connected} class="btn btn-sm" disabled={disabled || needsSetup} onclick={onconnect}>{connected ? t('integrations-reconnect-button') : t('integrations-connect-button')}</button>
+		<button type="button" class={['btn btn-sm', { 'btn-primary': !connected }]} disabled={disabled || needsSetup} onclick={onconnect}>{connected ? t('integrations-reconnect-button') : t('integrations-connect-button')}</button>
 	{:else}
-		<form method="post" action={`/integrations/${encodeURIComponent(connectorKey)}/connect`} class="m-0"><button type="submit" class="btn btn-sm" class:btn-ghost={connected} class:btn-primary={!connected} title={connected ? t('integrations-reconnect-title') : undefined} disabled={disabled || (!connected && needsSetup)}>{connected ? t('integrations-reconnect-button') : t('integrations-connect-button')}</button></form>
+		<form method="post" action={`/integrations/${encodeURIComponent(connectorKey)}/connect`} class="m-0"><button type="submit" class={['btn btn-sm', { 'btn-ghost': connected, 'btn-primary': !connected }]} title={connected ? t('integrations-reconnect-title') : undefined} disabled={disabled || (!connected && needsSetup)}>{connected ? t('integrations-reconnect-button') : t('integrations-connect-button')}</button></form>
 	{/if}
 	{/if}
 	{#if canDisconnect}<button type="button" class="btn btn-ghost btn-sm text-error" disabled={disabled} onclick={ondisconnect}>{t('integrations-disconnect-button')}</button>{/if}

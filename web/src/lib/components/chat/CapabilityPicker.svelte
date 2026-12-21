@@ -95,7 +95,7 @@
 </script>
 
 {#snippet segmented(rows: ChatCapability[])}
-	{@const selected = aggregate(rows)}
+	{const selected = $derived(aggregate(rows))}
 	<div class="join w-full shrink-0 sm:w-auto" aria-label={t('chat-render-tools-state-label')}>
 		{#if rows.some((row) => row.can_disable)}
 			<button type="button" class="btn btn-sm join-item flex-1 sm:flex-none {selected === 'off' ? 'btn-active' : 'btn-ghost'}" title={t('chat-render-state-off-tip')} aria-label={t('chat-render-state-off-tip')} aria-pressed={selected === 'off'} disabled={busy} onclick={() => setMany(rows, 'off')}>{stateLabel('off')}</button>

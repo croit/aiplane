@@ -59,7 +59,7 @@
 			<div class="flex flex-col gap-1">
 				<div class="flex items-center justify-between gap-3">
 					<label class="label cursor-pointer justify-start gap-2"><input type="checkbox" class="toggle toggle-primary toggle-sm" bind:checked={tavilyEnabled} /><span>{t('admin-search-tavily-enabled')}</span></label>
-					<span class:badge-success={search.tavily_active} class:badge-ghost={!search.tavily_active} class="badge badge-sm">{t(search.tavily_active ? 'admin-search-status-active' : 'admin-search-status-inactive')}</span>
+					<span class={['badge badge-sm', { 'badge-success': search.tavily_active, 'badge-ghost': !search.tavily_active }]}>{t(search.tavily_active ? 'admin-search-status-active' : 'admin-search-status-inactive')}</span>
 				</div>
 				<label class="flex flex-col gap-1">
 					<span class="label-text text-xs">{t('admin-search-tavily-key-label')}</span>

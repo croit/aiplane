@@ -1065,8 +1065,8 @@
 			</div>
 		{/if}
 		{#if entry.turn.role === 'user'}
-			{@const parsed = parseUserContent(entry.turn.user_content)}
-			{@const shownAttachments = canonicalAttachments(parsed.attachments, assets, entry.turn.id)}
+			{const parsed = $derived(parseUserContent(entry.turn.user_content))}
+			{const shownAttachments = $derived(canonicalAttachments(parsed.attachments, assets, entry.turn.id))}
 			<div class="chat chat-end">
 				<div class="chat-bubble border border-primary/20 bg-primary/10 text-base-content backdrop-blur-sm">
 					{#if shownAttachments.length > 0}
@@ -1098,8 +1098,8 @@
 				{/if}
 			</div>
 		{:else}
-			{@const parsed = parseUserContent(entry.turn.content)}
-			{@const shownAttachments = canonicalAttachments(parsed.attachments, assets, entry.turn.id)}
+			{const parsed = $derived(parseUserContent(entry.turn.content))}
+			{const shownAttachments = $derived(canonicalAttachments(parsed.attachments, assets, entry.turn.id))}
 			<div class="chat chat-start">
 				<div class="chat-bubble w-full max-w-[min(90vw,48rem)] border border-base-300/60 bg-base-200/35 p-0 backdrop-blur-sm">
 					<div class="p-3 flex min-w-0 flex-col gap-2">
@@ -1219,7 +1219,7 @@
 
 {#if canWrite}
 {#if prompt?.action === 'show'}
-	{@const shown = prompt}
+	{const shown = $derived(prompt)}
 	<!-- A pending question takes the composer's place rather than sitting at the
 	     top of the transcript.
 	
@@ -1298,8 +1298,8 @@
 		</div>
 	</div>
 {:else if suspended}
-	{@const waiting = suspended.suspension!}
-	{@const pausedId = suspended.turn.id}
+	{const waiting = $derived(suspended.suspension!)}
+	{const pausedId = $derived(suspended.turn.id)}
 	<!-- A paused turn is a question to the person in front of the page, so it
 	     takes the composer's place — the same slot the assistant's own prompt
 	     already uses.

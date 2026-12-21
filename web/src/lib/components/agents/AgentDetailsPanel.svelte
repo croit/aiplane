@@ -65,8 +65,7 @@
 				id={tabId(tab.id)}
 				role="tab"
 				type="button"
-				class="tab whitespace-nowrap"
-				class:tab-active={selected === tab.id}
+				class={['tab whitespace-nowrap', { 'tab-active': selected === tab.id }]}
 				aria-selected={selected === tab.id}
 				aria-controls={panelId(tab.id)}
 				tabindex={selected === tab.id ? 0 : -1}

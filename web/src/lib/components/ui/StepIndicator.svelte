@@ -22,8 +22,8 @@
 
 <ol class="m-0 flex list-none gap-1.5 overflow-x-auto p-0 pb-1" aria-label={t('ui-steps-label')}>
 	{#each steps as step, index (index)}
-		{@const state = stepState(index, current, completed)}
-		{@const name = state === 'done' ? t('ui-step-done', { label: step }) : step}
+		{const state = $derived(stepState(index, current, completed))}
+		{const name = $derived(state === 'done' ? t('ui-step-done', { label: step }) : step)}
 		<li class="flex-none">
 			{#if onselect}
 				<button type="button" class={stepClass(state)} aria-current={state === 'current' ? 'step' : undefined} aria-label={name} onclick={() => onselect(index)}>{step}</button>

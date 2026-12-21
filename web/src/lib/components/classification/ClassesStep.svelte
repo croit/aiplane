@@ -22,7 +22,7 @@
 <div class="space-y-4">
 	<p class="text-sm text-base-content/70">{t('cls-classes-lead')}</p>
 	{#each draft.classes as cls, index (cls.id)}
-		{@const level = levelOf(cls.level_id)}
+		{const level = $derived(levelOf(cls.level_id))}
 		<div class="collapse collapse-arrow border border-base-300 bg-base-100">
 			<input type="checkbox" aria-label={cls.name || t('cls-level-unnamed')} bind:checked={expanded[cls.id]} />
 			<div class="collapse-title flex flex-wrap items-center gap-x-3 gap-y-1 pe-10">

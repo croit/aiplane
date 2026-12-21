@@ -25,7 +25,7 @@ The Rust binary and the UI build separately: `cargo build` needs no Node, and th
 | Build the AIplane debug binary (no run) | `mise run dev-build` |
 | Install `web/node_modules` (only when the lockfile changed) | `mise run web-install` |
 | Build the SvelteKit SPA into `target/frontend/build/` | `mise run build-web` |
-| svelte-check (TS + a11y diagnostics) on the SPA | `mise run check-web` |
+| svelte-check (TS + a11y diagnostics, warnings fail) on the SPA | `mise run check-web` |
 | Unit-test the SPA's pure TypeScript (`node --test`) | `mise run test-web` |
 | Fast type-check across the workspace | `mise run check` |
 | **Release** build (slow, for deploys) | `mise run build` |

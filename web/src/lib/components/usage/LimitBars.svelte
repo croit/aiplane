@@ -22,7 +22,7 @@
 
 <div class="flex flex-col gap-3">
 	{#each limits as limit, index (limit.dimension + limit.window + (limit.model ?? '') + index)}
-		{@const percent = limitPercent(limit.used, limit.limit)}
+		{const percent = $derived(limitPercent(limit.used, limit.limit))}
 		<div class="flex flex-col gap-1">
 			<div class="flex items-baseline justify-between gap-2 text-sm">
 				<span class="font-medium">{t(dimensionKeys[limit.dimension] ?? limit.dimension)} · {limit.model ?? t('limits-all-models')} · {t(windowKeys[limit.window] ?? limit.window)}</span>

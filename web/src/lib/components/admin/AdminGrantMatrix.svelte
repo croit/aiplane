@@ -92,7 +92,7 @@
 								{/if}
 							</td>
 							{#each groups as group (group.name)}
-								{@const state = coverageOf(held(group), row.value)}
+								{const state = $derived(coverageOf(held(group), row.value))}
 								<td class="text-center">
 									<input
 										type="checkbox"
