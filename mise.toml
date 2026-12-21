@@ -6,7 +6,7 @@
 # `components` rides on mise's Rust plugin (which uses rustup under
 # the hood) — no separate `rustup component add` step needed at any
 # install site, CI or local. See https://mise.jdx.dev/lang/rust.html.
-rust = { version = "1.98", components = "rustfmt,clippy,cargo" }
+rust = { version = "1.100", components = "rustfmt,clippy,cargo" }
 # cargo-binstall is what mise uses behind the `cargo:` backend to install Rust
 # binaries quickly (pre-built when available, source-build as fallback).
 #
@@ -15,13 +15,13 @@ rust = { version = "1.98", components = "rustfmt,clippy,cargo" }
 # developer's machine can silently disagree, and for binstall specifically it
 # is the component that FETCHES OTHER PREBUILT BINARIES, so it is the last
 # thing that should float. Bump these deliberately.
-cargo-binstall = "1.23.0"
+cargo-binstall = "1.30.0"
 # sccache wraps rustc to cache compilation artifacts. Optional and OFF by
 # default — no `RUSTC_WRAPPER` is set here. Local devs can opt in by setting
 # `RUSTC_WRAPPER=sccache` (and configuring a backend, e.g. local disk or S3).
 # CI does not use sccache; GitHub Actions caches the cargo registry + target/
 # via Swatinem/rust-cache instead.
-"cargo:sccache" = "0.17.0"
+"cargo:sccache" = "0.22.0"
 # cargo-nextest is the workspace test runner (`mise run test`). It runs the
 # ~37 integration-test binaries with far more parallelism than `cargo test`
 # and gives a compact per-test report. Kept in the committed toolset (not
@@ -29,25 +29,21 @@ cargo-binstall = "1.23.0"
 # `mise run ci` → `test`. Note: nextest does not run doctests; the codebase
 # has none that execute (the only ` ``` ` fences are `text` blocks), so no
 # separate `cargo test --doc` step is needed. Add one here if that changes.
-"cargo:cargo-nextest" = "0.9.144"
+"cargo:cargo-nextest" = "0.9.154"
 # Node builds the SvelteKit SPA in `web/` and runs the `node:test`-driven
 # suites in `web/src/lib` (unit) and `e2e/` (browser).
-node = "24"
+node = "26"
 # Playwright, used only by the `e2e` task (browser-driven end-to-end tests).
 # Installed as a mise tool so there's no project-local node_modules; the e2e
 # task points `PLAYWRIGHT_DIR` at this install via `mise where`. Pinned to
 # match the fallback path baked into `e2e/helpers.mjs` — bump both together.
 #
-# Deliberately NOT 0.1.19 (the current `latest`). Every release from 0.1.0
-# through 0.1.18 was published by the trusted GitHub Actions publisher with a
-# SLSA provenance attestation; 0.1.19 (2026-09-01) has NO attestation and was
-# pushed by a different npm identity (`microsoft1es`). mise's trust policy
-# refuses it as a provenance downgrade, and that refusal is correct — most
-# likely an upstream release-pipeline change, but "probably fine" is not the
-# bar for a package that installs into CI. 0.1.18 is the newest release that
-# still carries provenance. Re-check on the next release; if 0.1.20+ restores
-# the attestation, move straight to it.
-"npm:@playwright/cli" = "0.1.18"
+# Release 0.1.19 shipped without the SLSA provenance attestation that
+# every earlier release carried, and mise's trust policy refused it as a
+# provenance downgrade. Attestations are back from 0.1.20 on; keep checking
+# that a bump still carries one (`npm view @playwright/cli@<v>
+# dist.attestations`).
+"npm:@playwright/cli" = "0.1.27"
 # `typst` CLI for the `typst_<template>` tools. Resolved through
 # mise's registry (aqua → GitHub releases), so platform detection
 # is mise's problem. `mise run fetch-typst-cli` then copies the
@@ -58,7 +54,7 @@ typst = "0.15.1"
 # `mise install` provisions it for every clone and for CI — a scanner only
 # some developers have is not a gate. Deliberately NOT the official
 # gitleaks-action, which requires a paid licence key for organisations.
-gitleaks = "8.30"
+gitleaks = "8.30.1"
 
 [env]
 RUST_BACKTRACE = "1"

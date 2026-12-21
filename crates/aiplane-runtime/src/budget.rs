@@ -208,7 +208,7 @@ impl SpendMeter {
     pub fn add(&self, tokens: u64) {
         let _ = self
             .tokens
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |old| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |old| {
                 Some(old.saturating_add(tokens))
             });
     }
@@ -277,7 +277,7 @@ impl SpendMeter {
             return Ok(());
         };
         self.rounds
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |old| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |old| {
                 (old < budget.rounds).then(|| old + 1)
             })
             .map(|_| ())
@@ -287,7 +287,7 @@ impl SpendMeter {
     pub fn begin_final_round(&self) {
         let _ = self
             .rounds
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |old| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |old| {
                 Some(old.saturating_add(1))
             });
     }

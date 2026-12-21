@@ -7,7 +7,7 @@ Everything is pinned in `mise.toml`. Run `mise install` once after cloning. It i
 - The **Rust** toolchain pinned to `1.95` (with the `rustfmt`, `clippy`, and `cargo` components).
 - **`cargo-binstall`** — used behind mise's `cargo:` backend to install Rust binaries quickly (prebuilt when available, source build as fallback).
 - **`sccache`** — an rustc wrapper for compilation caching. It's installed but **OFF by default** (no `RUSTC_WRAPPER` is set). Opt in locally with `RUSTC_WRAPPER=sccache` if you want it.
-- **Node 24** — builds the SvelteKit SPA in `web/` and runs its `node:test` suites (`test-web`, `e2e`). Build/test only; nothing Node-shaped ships in the container image.
+- **Node 26** — builds the SvelteKit SPA in `web/` and runs its `node:test` suites (`test-web`, `e2e`). Build/test only; nothing Node-shaped ships in the container image.
 - **`typst` 0.15.0** — the CLI backing the `typst_<template>` tools. The `fetch-typst-cli` task copies mise's installed binary into `target/release/typst` so the release build and runtime image pick it up through the same artifact pipeline as the gateway binary.
 
 We **do not** check in a `rust-toolchain.toml`; mise is the single source of truth.
