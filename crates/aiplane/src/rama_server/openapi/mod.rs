@@ -184,6 +184,7 @@ pub(crate) struct Op {
     replies: Vec<(u16, Option<Content>)>,
     errors: Vec<u16>,
     unsupported: Option<&'static str>,
+    description: Option<&'static str>,
 }
 
 fn op(method: &'static str, path: &'static str, access: Access) -> Op {
@@ -196,6 +197,7 @@ fn op(method: &'static str, path: &'static str, access: Access) -> Op {
         replies: Vec::new(),
         errors: Vec::new(),
         unsupported: None,
+        description: None,
     }
 }
 
@@ -220,6 +222,11 @@ pub(crate) fn delete(path: &'static str, access: Access) -> Op {
 }
 
 impl Op {
+    fn description(mut self, description: &'static str) -> Self {
+        self.description = Some(description);
+        self
+    }
+
     /// The fields of `T` are the query parameters (the handler extracts
     /// `Query<T>` or parses its query string into `T`).
     pub(crate) fn query<T: JsonSchema>(mut self) -> Self {
@@ -412,6 +419,9 @@ fn operation(declared: &Op, generators: &mut Generators, error: &Schema) -> Valu
     );
     object.insert("x-aiplane-access".into(), declared.access.name().into());
     object.insert("security".into(), declared.access.security());
+    if let Some(description) = declared.description {
+        object.insert("description".into(), description.into());
+    }
     let mut parameters = path_parameters(declared.path);
     for query in &declared.query {
         parameters.extend(query_parameters(query, &mut generators.request));
@@ -807,6 +817,24 @@ mod tests {
                 .ok(sse::<Item>())
                 .unsupported("the run's frames are built by hand"),
         ]
+    }
+
+    #[test]
+    fn principal_operations_describe_their_management_permissions() {
+        let document = generate(include_str!("../router.rs"), &agents::operations());
+        let principals = &document["paths"]["/api/v0/system-principals"];
+        assert!(
+            principals["post"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("can_manage_system_tokens")
+        );
+        assert!(
+            principals["get"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("can_manage_agents")
+        );
     }
 
     #[test]

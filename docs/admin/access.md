@@ -27,6 +27,15 @@ immediately. Revoking it blocks lifecycle management and consent changes, but do
 Agents or stop existing runs. Current user/tool grants, active state and approval
 rules continue to govern execution. See [Agents](../personal-agents.md).
 
+Enable **System token manager** to let members create standalone system
+principals and manage the principals they created and their tokens.
+Administrator groups already hold this permission. It defaults to off
+for other groups and grants no models, connectors or tools. The saved
+flag is `can_manage_system_tokens`. Revoking it removes management
+access; issued standalone tokens continue to use their principal's
+grants until they expire or are revoked, or the principal is disabled.
+See [system principals and tokens](../auth.md#system-principals-and-gws_-tokens).
+
 The **Agent environment** switch grants `can_use_agent_environment`: members can
 turn on the persistent environment of their own personal agents, run their tools
 in it and reach its files ([agent environments](../agents-environment.md)).

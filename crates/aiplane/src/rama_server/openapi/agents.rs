@@ -3,10 +3,9 @@
 
 //! Agents, their tests, inbox, system principals, embed keys and the architect.
 //!
-//! Every route but the inbox's needs the agent-management permission on top
-//! of the session (403 without it); a route on one agent also needs a share
-//! on it, answering 404 for an agent the caller cannot see and 403 for one
-//! they may read but not change.
+//! Agent principal management requires agent management and a share;
+//! standalone principal management requires system-token management and
+//! creator or administrator access.
 
 use super::*;
 use crate::rama_server::pages::architect;
@@ -22,6 +21,8 @@ use crate::rama_server::pages::json_organizations as organizations;
 use crate::rama_server::pages::json_principals as principals;
 
 pub(super) fn operations() -> Vec<Op> {
+    const GRANT_ATTRIBUTION: &str = "Grants include `granted_by` and the grantor's nullable `granted_by_name` and `granted_by_email`.";
+    const WRITE_PRINCIPAL: &str = "Requires `can_manage_agents` and a write share for an agent principal, or `can_manage_system_tokens` and creator or administrator access for a standalone principal.";
     vec![
         get("/api/v0/admin/organizations", Access::Admin)
             .ok(json::<organizations::AdminOrganizationList>())
@@ -52,19 +53,28 @@ pub(super) fn operations() -> Vec<Op> {
         .ok(json::<organizations::OrganizationAgentReply>())
         .errors(&[400, 404, 409, 413]),
         get("/api/v0/system-principals", Access::Session)
+            .description("Lists principals the caller can read, with grants and grantor attribution. Requires `can_manage_agents` or `can_manage_system_tokens`; agent shares and standalone creator or administrator access limit the results.")
             .ok(json::<principals::PrincipalList>())
             .errors(&[403]),
         post("/api/v0/system-principals", Access::Session)
+            .description("Creates a standalone principal with no grants. Requires `can_manage_system_tokens`.")
             .body(json::<principals::CreateBody>())
             .created(json::<principals::CreatedPrincipal>())
             .errors(&[400, 403, 409]),
         get("/api/v0/system-principals/{id}", Access::Session)
+            .description("Returns the principal, its grants with grantor attribution, tokens and audit trail with nullable actor name and email. Requires `can_manage_agents` and a read share for an agent principal, or `can_manage_system_tokens` and creator or administrator access for a standalone principal.")
             .ok(json::<principals::PrincipalDetailReply>())
             .errors(&[400, 403, 404]),
         post("/api/v0/system-principals/{id}/disable", Access::Session)
+            .description(WRITE_PRINCIPAL)
             .ok(json::<principals::DisabledPrincipal>())
             .errors(&[400, 403, 404]),
         post("/api/v0/system-principals/{id}/grants", Access::Session)
+            .description(concat!(
+                "Grant a resource the caller holds. Standalone principals can only be granted bearer-usable tools. ",
+                "Requires `can_manage_agents` and a write share for an agent principal, or ",
+                "`can_manage_system_tokens` and creator or administrator access for a standalone principal."
+            ))
             .body(json::<principals::GrantBody>())
             .created(json::<principals::GrantOutcome>())
             .ok(json::<principals::GrantOutcome>())
@@ -73,10 +83,17 @@ pub(super) fn operations() -> Vec<Op> {
             "/api/v0/system-principals/{id}/grants/revoke",
             Access::Session,
         )
+        .description(WRITE_PRINCIPAL)
         .body(json::<principals::GrantBody>())
         .no_content()
         .errors(&[400, 403, 404]),
         post("/api/v0/system-principals/{id}/tokens", Access::Session)
+            .description(concat!(
+                "Issues a token only if the caller holds every grant. Standalone tokens use the ",
+                "principal's grants without a request-time minter cap. Requires `can_manage_agents` ",
+                "and a write share for an agent principal, or `can_manage_system_tokens` and creator ",
+                "or administrator access for a standalone principal."
+            ))
             .body(json::<principals::TokenBody>())
             .created(json::<principals::IssuedSystemToken>())
             .errors(&[400, 403, 404, 409]),
@@ -84,9 +101,15 @@ pub(super) fn operations() -> Vec<Op> {
             "/api/v0/system-principals/{id}/tokens/{token_id}/revoke",
             Access::Session,
         )
+        .description(WRITE_PRINCIPAL)
         .no_content()
         .errors(&[400, 403, 404]),
         get("/api/v0/agent-resources", Access::Session)
+            .description(concat!(
+                "Lists grantable resources. With no `agent_id`, requires agent management. ",
+                "Agent targets require agent management and a read share. Standalone targets ",
+                "require system-token management and creator or administrator access, and only list bearer-usable tools."
+            ))
             .query::<resources::AgentResourcesQuery>()
             .ok(json::<resources::AgentResources>())
             .errors(&[403, 404]),
@@ -236,6 +259,7 @@ pub(super) fn operations() -> Vec<Op> {
             .created(json::<agents::CreatedAgentAnyReply>())
             .errors(&[400, 403, 409, 422]),
         get("/api/v0/agents/{id}", Access::Session)
+            .description(GRANT_ATTRIBUTION)
             .ok(json::<agents::AgentDetailReply>())
             .errors(&[400, 403, 404]),
         delete("/api/v0/agents/{id}", Access::Session)

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
 	coverageOf,
@@ -21,6 +22,7 @@ function group(name: string, tools: string[], skills: string[] = [], oidc: strin
 		is_default: false,
 		can_manage_agents: false,
 		can_manage_personal_agents: false,
+		can_manage_system_tokens: false,
 		can_use_agent_environment: false,
 		oidc_values: oidc,
 		tools,
@@ -34,6 +36,14 @@ test('the tab comes from the query string and falls back to the list', () => {
 	assert.equal(selectedGroupAdminTab('?tab=tools'), 'tools');
 	assert.equal(selectedGroupAdminTab('?tab=skills'), 'skills');
 	assert.equal(selectedGroupAdminTab('?tab=nonsense'), 'groups');
+});
+
+test('the group form saves the system token right and the list shows it for admins too', () => {
+	const form = readFileSync(new URL('./components/admin/AdminGroupForm.svelte', import.meta.url), 'utf8');
+	assert.match(form, /bind:checked=\{canManageSystemTokens\}/);
+	assert.match(form, /can_manage_system_tokens: canManageSystemTokens/);
+	const page = readFileSync(new URL('../routes/admin/(access)/groups/+page.svelte', import.meta.url), 'utf8');
+	assert.match(page, /group\.can_manage_system_tokens \|\| group\.is_admin/);
 });
 
 test('a grant the group names directly reads as granted', () => {

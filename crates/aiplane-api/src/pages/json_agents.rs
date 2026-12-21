@@ -185,25 +185,19 @@ pub(crate) async fn guard_principal(
     user: &users::User,
     principal: &sp_db::PrincipalRow,
     need: Access,
+    lang: Lang,
 ) -> Result<(), Response> {
     if agents_db::get(&state.db, &principal.id)
         .await
         .map_err(internal)?
         .is_some()
     {
+        if !state.rbac.can_manage_agents(&group_ids(state, user)) {
+            return require_held(None, &principal.id, need).map(|_| ());
+        }
         return access(state, user, &principal.id, need).await.map(|_| ());
     }
-    if principal.created_by == user.id || state.rbac.is_admin(&group_ids(state, user)) {
-        return Ok(());
-    }
-    Err(not_found(not_managed_message(&principal.id)))
-}
-
-fn not_managed_message(principal_id: &str) -> String {
-    format!(
-        "there is no system principal `{principal_id}` you manage — only its creator or an admin \
-         can see or change it"
-    )
+    super::json_principals::guard_standalone_principal(&state.rbac, user, principal, lang)
 }
 
 pub(super) fn parse_spec(text: &str) -> Value {
@@ -966,7 +960,7 @@ pub async fn detail(State(state): State<Arc<RamaState>>, req: Request) -> Respon
     let (agent, held) = or_return!(agent_at(&state, &req, &user, 0, Access::Read).await);
     let id = &agent.principal.id;
     let (grants, shares, audit) = match tokio::try_join!(
-        sp_db::grants(&state.db, id),
+        GrantView::load(&state.db, id),
         agents_db::shares(&state.db, id),
         agent_audit::for_principal(&state.db, id),
     ) {
@@ -1013,7 +1007,7 @@ pub async fn detail(State(state): State<Arc<RamaState>>, req: Request) -> Respon
                 live_spec,
                 limits,
                 publish_issues,
-                grants: grants.iter().map(GrantView::of).collect(),
+                grants,
                 shares,
                 audit,
             },
@@ -2217,14 +2211,6 @@ pub async fn delete(State(state): State<Arc<RamaState>>, req: Request) -> Respon
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_not_managed_message_is_one_line() {
-        assert_eq!(
-            not_managed_message("p1"),
-            "there is no system principal `p1` you manage — only its creator or an admin can see or change it"
-        );
-    }
 
     fn body(kind: &str, id: &str) -> ShareBody {
         ShareBody {

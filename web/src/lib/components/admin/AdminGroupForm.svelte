@@ -14,6 +14,7 @@
 		is_default: boolean;
 		can_manage_agents: boolean;
 		can_manage_personal_agents: boolean;
+		can_manage_system_tokens: boolean;
 		can_use_agent_environment: boolean;
 		oidc_values: string[];
 		tools: string[];
@@ -54,6 +55,7 @@
 	let isDefault = $state(untrack(() => group?.is_default ?? false));
 	let canManageAgents = $state(untrack(() => group?.can_manage_agents ?? false));
 	let canManagePersonalAgents = $state(untrack(() => group?.can_manage_personal_agents ?? false));
+	let canManageSystemTokens = $state(untrack(() => group?.can_manage_system_tokens ?? false));
 	let canUseAgentEnvironment = $state(untrack(() => group?.can_use_agent_environment ?? false));
 	let oidcValues = $state<string[]>(untrack(() => group?.oidc_values ?? (seedOidcValue ? [seedOidcValue] : [])));
 	let newOidcValue = $state('');
@@ -141,6 +143,7 @@
 				is_default: isDefault,
 				can_manage_agents: canManageAgents,
 				can_manage_personal_agents: canManagePersonalAgents,
+				can_manage_system_tokens: canManageSystemTokens,
 				can_use_agent_environment: canUseAgentEnvironment,
 				oidc_values: oidcValues,
 				tools,
@@ -154,6 +157,7 @@
 				isDefault = false;
 				canManageAgents = false;
 				canManagePersonalAgents = false;
+				canManageSystemTokens = false;
 				canUseAgentEnvironment = false;
 				oidcValues = [];
 				newOidcValue = '';
@@ -203,6 +207,14 @@
 					{/if}
 					<span>{t('groups-field-manage-personal-agents')}</span>
 				</label>
+				<label class="label cursor-pointer justify-start gap-2" title={t('groups-field-manage-system-tokens-help')}>
+					{#if isAdmin}
+						<input type="checkbox" class="checkbox checkbox-sm" checked disabled />
+					{:else}
+						<input type="checkbox" class="checkbox checkbox-sm" bind:checked={canManageSystemTokens} />
+					{/if}
+					<span>{t('groups-field-manage-system-tokens')}</span>
+				</label>
 				<label class="label cursor-pointer justify-start gap-2" title={t('groups-field-use-agent-environment-help')}>
 					{#if isAdmin}
 						<input type="checkbox" class="checkbox checkbox-sm" checked disabled />
@@ -214,6 +226,7 @@
 			</div>
 			<span class="-mt-2 text-xs text-base-content/60">{t('groups-field-manage-agents-help')}</span>
 			<span class="-mt-2 text-xs text-base-content/60">{t('groups-field-manage-personal-agents-help')}</span>
+			<span class="-mt-2 text-xs text-base-content/60">{t('groups-field-manage-system-tokens-help')}</span>
 			<span class="-mt-2 text-xs text-base-content/60">{t('groups-field-use-agent-environment-help')}</span>
 			<div class="flex flex-col gap-2">
 				<span class="label-text text-xs">{t('groups-field-oidc')}</span>

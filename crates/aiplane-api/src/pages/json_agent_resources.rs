@@ -2,10 +2,10 @@
 // Copyright (C) 2026 croit GmbH
 
 //! `GET /api/v0/agent-resources` — what the calling manager holds and so may
-//! grant to an agent, for the builder's pickers (`docs/agent-builder.md` → "Test chat").
+//! grant to a principal, including the builder's pickers (`docs/agent-builder.md` → "Test chat").
 //!
 //! It lists with the same predicates `POST /system-principals/{id}/grants`
-//! checks one reference against (`json_principals::manager_holds`), so the
+//! checks one reference against (`grant_holding::grant_scope_in`), so the
 //! picker never offers what the grant would refuse. The grant stays the
 //! authority: a resource that changed between listing and granting is still
 //! refused there, with its reason.
@@ -35,9 +35,10 @@ use rama::http::{Request, Response, StatusCode};
 use serde::{Deserialize, Serialize};
 use session_core::i18n::Lang;
 
-use super::json_principals::require_agent_manager;
+use super::json_principals::{guard_standalone_principal, require_principal_management};
 use super::tool_toggles::{CapabilityEntry, entries_for_tools, sort_entries};
-use super::{internal, json_ok};
+use super::{internal, json_ok, not_found};
+use aiplane_agents::db::{agents, system_principals};
 use aiplane_core::server::db::users::User;
 use aiplane_core::server::db::{WriteTx, mcp_catalog, rag as rag_db};
 use aiplane_core::server::feature_defaults::{self, Feature};
@@ -107,8 +108,12 @@ fn tool_items(
     state: &AppState,
     role_ids: &[String],
     lang: Lang,
+    is_standalone: bool,
 ) -> Vec<GrantableItem> {
-    let held = grantable_tool_ids(state, role_ids);
+    let mut held = grantable_tool_ids(state, role_ids);
+    if is_standalone {
+        held.retain(|id| catalog::system_bearer_tool(id));
+    }
     entries_for_tools(display, &held, lang)
         .into_iter()
         .map(|entry| {
@@ -127,7 +132,7 @@ fn tool_items(
 /// The tools a manager in groups `role_ids` may grant, by tool id, each
 /// named as its catalog entry names it.
 pub(super) fn grantable_tools(state: &RamaState, role_ids: &[String]) -> Vec<Ability> {
-    tool_items(state, state, role_ids, Lang::En)
+    tool_items(state, state, role_ids, Lang::En, false)
         .into_iter()
         .flat_map(|item| {
             let entry = item.entry;
@@ -169,7 +174,7 @@ pub(super) async fn grantable_items(
         .map_err(internal)?;
     let mut app = (**state).clone();
     app.rbac = Arc::new(policy);
-    let items = assemble_items(state, &app, &current, lang, connectors, collections);
+    let items = assemble_items(state, &app, &current, lang, connectors, collections, false);
     tx.commit().await.map_err(internal)?;
     Ok(items)
 }
@@ -181,11 +186,12 @@ fn assemble_items(
     lang: Lang,
     connectors: Vec<mcp_catalog::Connector>,
     collections: Vec<rag_db::Collection>,
+    is_standalone: bool,
 ) -> Vec<GrantableItem> {
     let role_ids = state.rbac.role_ids_for(&user.roles);
     let is_admin = state.rbac.is_admin(&role_ids);
     let admin_page = |url: String| is_admin.then_some(url);
-    let mut items = tool_items(display, state, &role_ids, lang);
+    let mut items = tool_items(display, state, &role_ids, lang, is_standalone);
 
     let grantable = state.grantable_tool_ids();
     for connector in connectors {
@@ -278,15 +284,13 @@ pub(super) async fn grantable_chat_models(state: &RamaState, user: &User) -> Vec
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct AgentResourcesQuery {
+    /// An agent or standalone system principal. Omit for a new agent.
     pub agent_id: Option<String>,
 }
 
 pub async fn resources(State(state): State<Arc<RamaState>>, req: Request) -> Response {
     let lang = Lang::from_request(req.headers());
-    let user = match require_agent_manager(&state, &req).await {
-        Ok(user) => user,
-        Err(response) => return response,
-    };
+    let (_, user) = or_return!(super::require_session_json(&state, &req).await);
     let query = AgentResourcesQuery {
         agent_id: super::query_map(&req).get("agent_id").cloned(),
     };
@@ -294,24 +298,50 @@ pub async fn resources(State(state): State<Arc<RamaState>>, req: Request) -> Res
         let mut tx = WriteTx::begin(&state.db).await.map_err(internal)?;
         let (current, policy) =
             super::json_organizations::current_policy_in(&state, &mut tx, &user.id, lang).await?;
-        if !policy.can_manage_agents(&policy.role_ids_for(&current.roles)) {
+        let groups = policy.role_ids_for(&current.roles);
+        let is_standalone = if let Some(id) = query.agent_id.as_deref() {
+            require_principal_management(&policy, &groups, true, lang)?;
+            if agents::get_in(&mut tx, id)
+                .await
+                .map_err(internal)?
+                .is_some()
+            {
+                let held = if policy.can_manage_agents(&groups) {
+                    aiplane_runtime::agents::access::effective_access_in(
+                        &state,
+                        &mut tx,
+                        id,
+                        &current.id,
+                    )
+                    .await
+                    .map_err(internal)?
+                } else {
+                    None
+                };
+                super::json_agents::require_held(held, id, agents::Access::Read)?;
+                false
+            } else {
+                let principal = system_principals::get_in(&mut tx, id)
+                    .await
+                    .map_err(internal)?
+                    .ok_or_else(|| {
+                        not_found(session_core::i18n::t(
+                            lang,
+                            "system-token-error-not-managed",
+                        ))
+                    })?;
+                guard_standalone_principal(&policy, &current, &principal, lang)?;
+                true
+            }
+        } else if !policy.can_manage_agents(&groups) {
             return Err(super::json_error(
                 StatusCode::FORBIDDEN,
                 "forbidden",
                 &session_core::i18n::t(lang, "agent-management-error-permission-required"),
             ));
-        }
-        if let Some(id) = query.agent_id.as_deref() {
-            let held = aiplane_runtime::agents::access::effective_access_in(
-                &state,
-                &mut tx,
-                id,
-                &current.id,
-            )
-            .await
-            .map_err(internal)?;
-            super::json_agents::require_held(held, id, aiplane_agents::db::agents::Access::Read)?;
-        }
+        } else {
+            false
+        };
         let mut app = (**state).clone();
         app.rbac = Arc::new(policy);
         let view = resources_in(
@@ -321,6 +351,7 @@ pub async fn resources(State(state): State<Arc<RamaState>>, req: Request) -> Res
             &current,
             lang,
             query.agent_id.as_deref(),
+            is_standalone,
         )
         .await?;
         tx.commit().await.map_err(internal)?;
@@ -444,6 +475,7 @@ async fn resources_in(
     user: &User,
     lang: Lang,
     target_principal_id: Option<&str>,
+    is_standalone: bool,
 ) -> Result<AgentResources, Response> {
     let models = GrantableModels {
         chat: model_list_in(state, tx, user, PoolKind::Chat).await?,
@@ -460,7 +492,15 @@ async fn resources_in(
         .filter(|connector| keys.contains(&connector.key))
         .collect();
     let collections = rag_db::list_collections_in(tx).await.map_err(internal)?;
-    let items = assemble_items(display, state, user, lang, connectors, collections);
+    let items = assemble_items(
+        display,
+        state,
+        user,
+        lang,
+        connectors,
+        collections,
+        is_standalone,
+    );
     let defaults = DefaultModels {
         chat: default_in(state, tx, Feature::Chat).await?,
         transcription: default_in(state, tx, Feature::Transcription).await?,

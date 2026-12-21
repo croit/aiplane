@@ -8,7 +8,8 @@ for one interface do not automatically authorize another interface.
 
 Use `Authorization: Bearer <token>` (the scheme name in any case) or `x-api-key: <token>`. Personal tokens
 start with `gwk_`; system-principal tokens start with `gws_` and use their own
-principal grants. Browser cookies do not authenticate `/v1` requests. The
+principal grants, with a request-time minter cap for agent principals.
+Browser cookies do not authenticate `/v1` requests. The
 gateway validates its credential and supplies the configured upstream key
 when forwarding; client credentials are not passed to the model provider.
 
@@ -279,12 +280,32 @@ runs (paged with `cursor` and `limit`; the decision-trail filters,
 `/activity/export` and `/activity/verify` apply to the other kinds), for any
 other agent the callers it accepts and its decision trail.
 
-`GET /api/v0/agent-resources?agent_id={id}` resolves the actual target agent's
-configuration inventory. An organization connector is offered and grantable
+`GET /api/v0/agent-resources?agent_id={id}` resolves the target principal's
+configuration inventory. A standalone target requires `can_manage_system_tokens`
+and creator or administrator access; only bearer-usable tools are offered. An agent
+target requires `can_manage_agents` and a read share. An organization connector is offered and grantable
 only after a current member writer explicitly selects a connected own-principal
 OAuth credential with current catalogue, credential and binding generations.
 The writer's existing catalogue eligibility and grant ceiling also apply;
 a selected credential is separate from the principal's Connector grant.
+
+`POST /api/v0/system-principals` creates a standalone principal with
+`can_manage_system_tokens`. Other principal routes check the target's
+kind: standalone principals require creator or administrator access with
+that permission; agent principals require `can_manage_agents` and the
+appropriate `read` or `write` share. The list includes both kinds the caller
+can read and returns 403 when neither permission is held. `GET /api/v0/me`
+reports `can_manage_system_tokens`; omitting it in
+`PUT /api/v0/admin/groups` preserves the group's setting. Principal and token
+views expose `created_by` and nullable `created_by_email` and `created_by_name`.
+See [system token management](../auth.md#management-api).
+
+Grant views in the principal list, principal detail and agent detail expose
+`granted_by` and the grantor's current `granted_by_name` and `granted_by_email`.
+Both display fields are `null` if the user no longer exists.
+Principal detail audit entries include `actor_id`, `actor_name` and
+`actor_email`. The display fields are `null` when the actor is not a user or
+the user no longer exists.
 
 `POST /api/v0/agents/{id}/test/messages` requires
 `{message, source:"draft"|"published", session_id?}`. Ordinary agents accept

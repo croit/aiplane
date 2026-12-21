@@ -1298,7 +1298,7 @@ impl AppState {
     /// [`Self::api_tool_layer`] for a system principal: its granted tools and
     /// granted connectors' tools, all offered directly. There are no token
     /// tool prefs to consult (the grants are the whole policy), no
-    /// `enable_tools` bootstrap and nothing that needs a chat session.
+    /// `enable_tools` bootstrap and nothing that needs a chat session or a person.
     async fn system_tool_layer(
         &self,
         principal: &Principal,
@@ -1314,8 +1314,7 @@ impl AppState {
             )
             .await;
         let mut allowed = self.granted_tool_ids(principal, &layer).await;
-        allowed.retain(|id| !crate::server::tools::catalog::requires_chat_session(id));
-        allowed.retain(|id| id != crate::server::tools::catalog::BOOTSTRAP_TOOL_ID);
+        allowed.retain(|id| crate::server::tools::catalog::system_bearer_tool(id));
         (allowed, Vec::new(), layer)
     }
 

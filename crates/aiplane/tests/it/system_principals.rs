@@ -109,6 +109,14 @@ impl Fixture {
         .await
     }
 
+    async fn create_agent(&self, cookie: &str, name: &str) -> String {
+        let (status, body) = self
+            .post(cookie, "/api/v0/agents", json!({"name": name}))
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        body["agent"]["id"].as_str().unwrap().to_owned()
+    }
+
     async fn token(&self, cookie: &str, id: &str) -> (String, String) {
         let (status, body) = self
             .post(
@@ -397,6 +405,10 @@ async fn fixture_with_usage(metered: bool) -> Fixture {
     let tools = ToolRegistry::new()
         .with(CurrentTimestamp)
         .with(Echo)
+        .with(aiplane_tools::memory::Remember)
+        .with(aiplane_tools::ask_user::AskUser)
+        .with(aiplane_tools::document::CreateDocument)
+        .with(aiplane_tools::document::EditDocument)
         .with(ReadSkill::new(
             skills.clone(),
             user_skills.clone(),
@@ -448,6 +460,9 @@ async fn fixture_with_usage(metered: bool) -> Fixture {
         .await
         .unwrap();
     gateway_groups::set_can_manage_agents(&pool, "managers", true)
+        .await
+        .unwrap();
+    gateway_groups::set_can_manage_system_tokens(&pool, "managers", true)
         .await
         .unwrap();
     gateway_groups::set_mappings_for_group(&pool, "managers", &["managers".into()])
@@ -672,6 +687,199 @@ async fn a_grant_beyond_the_managers_own_rights_is_refused_naming_the_resource()
 }
 
 #[tokio::test]
+async fn standalone_management_is_independent_of_agent_management() {
+    let fx = fixture().await;
+    let path = "/api/v0/system-principals";
+    let hidden = fx.create(&fx.admin, "admin-ci").await;
+    let agent_id = fx.create_agent(&fx.manager, "agent-ci").await;
+    for (enabled, status) in [(false, StatusCode::FORBIDDEN), (true, StatusCode::CREATED)] {
+        let (saved, _) = fx
+            .send(
+                Request::builder()
+                    .method(Method::PUT)
+                    .uri("/api/v0/admin/groups")
+                    .header("cookie", format!("id={}", fx.admin))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "name": "managers", "oidc_values": ["managers"],
+                            "can_manage_agents": !enabled, "can_manage_system_tokens": enabled,
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(saved, StatusCode::OK);
+        let (_, me) = fx.get(&fx.manager, "/api/v0/me").await;
+        let (created, _) = fx.post(&fx.manager, path, json!({"name": "my-ci"})).await;
+        assert_eq!(created, status);
+        assert_eq!(me["can_manage_system_tokens"], enabled);
+        let (_, list) = fx.get(&fx.manager, path).await;
+        let rows = list["principals"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{list}");
+        if enabled {
+            assert_eq!(rows[0]["name"], "my-ci");
+            let own = rows[0]["id"].as_str().unwrap();
+            assert_eq!(
+                fx.get(&fx.manager, &format!("{path}/{own}")).await.0,
+                StatusCode::OK
+            );
+            assert_eq!(
+                fx.get(
+                    &fx.manager,
+                    &format!("/api/v0/agent-resources?agent_id={own}")
+                )
+                .await
+                .0,
+                StatusCode::OK
+            );
+            assert_eq!(
+                fx.grant(&fx.manager, own, "tool", TIME).await.0,
+                StatusCode::CREATED
+            );
+            let (_, token) = fx.token(&fx.manager, own).await;
+            assert_eq!(
+                fx.post(
+                    &fx.manager,
+                    &format!("{path}/{own}/tokens/{token}/revoke"),
+                    json!({})
+                )
+                .await
+                .0,
+                StatusCode::NO_CONTENT,
+            );
+            assert_eq!(
+                fx.get(&fx.manager, &format!("{path}/{hidden}")).await.0,
+                StatusCode::NOT_FOUND
+            );
+        } else {
+            assert_eq!(rows[0]["id"], agent_id);
+            assert_eq!(
+                fx.get(&fx.manager, &format!("{path}/{hidden}")).await.0,
+                StatusCode::NOT_FOUND
+            );
+        }
+    }
+    let (_, list) = fx.get(&fx.admin, path).await;
+    assert_eq!(list["principals"].as_array().unwrap().len(), 3, "{list}");
+}
+
+#[tokio::test]
+async fn standalone_grant_catalog_lists_only_bearer_usable_tools() {
+    let fx = fixture().await;
+    gateway_groups::set_tools_for_group(
+        &fx.state.db,
+        "admins",
+        &["ask_user", "create_document", "edit_document", "remember"].map(str::to_owned),
+    )
+    .await
+    .unwrap();
+    fx.state.reload_rbac().await;
+    let standalone = fx.create(&fx.admin, "ci").await;
+    let agent = fx.create_agent(&fx.admin, "agent-ci").await;
+    let resource_path = "/api/v0/agent-resources?agent_id=";
+    for (id, is_agent) in [(&standalone, false), (&agent, true)] {
+        let (status, resources) = fx.get(&fx.admin, &format!("{resource_path}{id}")).await;
+        assert_eq!(status, StatusCode::OK, "{resources}");
+        let rows = items(&resources);
+        assert!(rows.iter().any(|entry| entry["key"] == TIME), "{rows:?}");
+        for key in ["ask_user", "document", "memory"] {
+            assert_eq!(
+                rows.iter().any(|entry| entry["key"] == key),
+                is_agent,
+                "{key}: {rows:?}"
+            );
+        }
+        let document = rows.iter().find(|entry| entry["key"] == "document");
+        if let Some(entry) = document {
+            assert_eq!(
+                entry["grant"]["refs"],
+                json!(["create_document", "edit_document"])
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn standalone_grant_writes_refuse_chat_only_and_person_tools() {
+    let fx = fixture().await;
+    let id = fx.create(&fx.admin, "ci").await;
+    for (tool, message) in [
+        ("ask_user", "system-token-error-chat-tool"),
+        ("create_document", "system-token-error-chat-tool"),
+        ("remember", "system-token-error-person-tool"),
+        ("browser_control", "system-token-error-person-tool"),
+    ] {
+        let (status, body) = fx.grant(&fx.admin, &id, "tool", tool).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(
+            body["error"]["message"],
+            session_core::i18n::t(session_core::i18n::Lang::En, message),
+            "{tool}"
+        );
+    }
+    assert_eq!(
+        fx.grant(&fx.admin, &id, "tool", TIME).await.0,
+        StatusCode::CREATED
+    );
+}
+
+#[tokio::test]
+async fn person_tools_are_ungrantable_to_standalone_principals_and_hidden_from_bearers() {
+    let fx = fixture().await;
+    gateway_groups::set_tools_for_group(&fx.state.db, "admins", &["remember".into()])
+        .await
+        .unwrap();
+    fx.state.reload_rbac().await;
+    let id = fx.create(&fx.manager, "ci").await;
+    let (status, body) = fx.grant(&fx.admin, &id, "tool", "remember").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let agent = fx.create_agent(&fx.manager, "agent-ci").await;
+    for (id, includes_memory) in [(&id, false), (&agent, true)] {
+        let (status, resources) = fx
+            .get(&fx.admin, &format!("/api/v0/agent-resources?agent_id={id}"))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{resources}");
+        assert_eq!(
+            items(&resources).iter().any(|item| item["tools"]
+                .as_array()
+                .is_some_and(|tools| tools.contains(&json!("remember")))),
+            includes_memory,
+            "{resources}",
+        );
+    }
+    assert_eq!(
+        fx.grant(&fx.admin, &agent, "tool", "remember").await.0,
+        StatusCode::CREATED
+    );
+    // A standalone principal can still have a grant saved before the restriction.
+    aiplane_agents::db::system_principals::add_grant(
+        &fx.state.db,
+        &id,
+        GrantKind::Tool,
+        "remember",
+        "admin",
+    )
+    .await
+    .unwrap();
+    for id in [&id, &agent] {
+        assert_eq!(
+            fx.grant(&fx.admin, id, "tool", TIME).await.0,
+            StatusCode::CREATED
+        );
+        // The manager's model grant keeps requests on the upstream inspected by offered_tools.
+        assert_eq!(
+            fx.grant(&fx.manager, id, "model", "model-a").await.0,
+            StatusCode::CREATED
+        );
+        let (bearer, _) = fx.token(&fx.admin, id).await;
+        assert_eq!(fx.chat(&bearer).await, StatusCode::OK);
+        assert_eq!(fx.offered_tools().await, [TIME]);
+    }
+}
+
+#[tokio::test]
 async fn a_person_without_agent_management_cannot_create_or_configure() {
     let fx = fixture().await;
     let id = fx.create(&fx.admin, "ci").await;
@@ -689,7 +897,7 @@ async fn a_person_without_agent_management_cannot_create_or_configure() {
         body["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("enable agent management"),
+            .contains("system token management"),
         "{body}"
     );
     for uri in [
@@ -740,12 +948,15 @@ async fn every_route_needs_a_session() {
     }
 }
 
-/// The principal keeps its grants when the manager who made them loses their
-/// rights or leaves; a token that manager minted does not, because it is
-/// capped at what its minter holds now. An admin's token is not.
 #[tokio::test]
-async fn grants_survive_the_granting_manager_losing_rights_and_leaving() {
+async fn standalone_tokens_survive_the_minter_losing_rights_and_leaving() {
     let fx = fixture().await;
+    let mut creator = users::find_by_id(&fx.state.db, "manager")
+        .await
+        .unwrap()
+        .unwrap();
+    creator.name = Some("Integration Manager".into());
+    users::upsert(&fx.state.db, &creator).await.unwrap();
     let id = fx.create(&fx.manager, "ci").await;
     assert_eq!(
         fx.grant(&fx.manager, &id, "model", "model-a").await.0,
@@ -756,27 +967,44 @@ async fn grants_survive_the_granting_manager_losing_rights_and_leaving() {
         StatusCode::CREATED
     );
     let (managers, _) = fx.token(&fx.manager, &id).await;
-    let (bearer, _) = fx.token(&fx.admin, &id).await;
-
-    gateway_groups::set_can_manage_agents(&fx.state.db, "managers", false)
-        .await
-        .unwrap();
+    let path = format!("/api/v0/system-principals/{id}");
+    let (_, detail) = fx.get(&fx.admin, &path).await;
+    for view in [&detail["principal"], &detail["principal"]["tokens"][0]] {
+        assert_eq!(view["created_by"], "manager");
+        assert_eq!(view["created_by_email"], "manager@example.com");
+        assert_eq!(view["created_by_name"], "Integration Manager");
+    }
+    let response = fx.send(
+        Request::builder()
+            .method(Method::PUT)
+            .uri("/api/v0/admin/groups")
+            .header("cookie", format!("id={}", fx.admin))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"name":"managers","oidc_values":["managers"],"can_manage_system_tokens":false}"#))
+            .unwrap(),
+    ).await;
+    assert_eq!(response.0, StatusCode::OK);
     gateway_groups::set_tools_for_group(&fx.state.db, "everyone", &[])
         .await
         .unwrap();
+    fx.state.reload_rbac().await;
+    assert_eq!(fx.chat(&managers).await, StatusCode::OK);
+    assert_eq!(fx.offered_tools().await, [TIME]);
+
     sqlx::query("DELETE FROM users WHERE id = 'manager'")
         .execute(&fx.state.db)
         .await
         .unwrap();
     fx.state.reload_rbac().await;
 
-    assert_eq!(fx.chat(&bearer).await, StatusCode::OK);
+    assert_eq!(fx.chat(&managers).await, StatusCode::OK);
     assert_eq!(fx.offered_tools().await, [TIME]);
-    assert_ne!(
-        fx.chat(&managers).await,
-        StatusCode::OK,
-        "a token of a manager who left reaches nothing"
-    );
+    let (_, detail) = fx.get(&fx.admin, &path).await;
+    for view in [&detail["principal"], &detail["principal"]["tokens"][0]] {
+        assert_eq!(view["created_by"], "manager");
+        assert_eq!(view.get("created_by_email"), Some(&Value::Null));
+        assert_eq!(view.get("created_by_name"), Some(&Value::Null));
+    }
 }
 
 /// A token a manager minted is capped at authentication time at what the
@@ -785,7 +1013,7 @@ async fn grants_survive_the_granting_manager_losing_rights_and_leaving() {
 #[tokio::test]
 async fn a_managers_token_is_capped_at_the_managers_current_rights() {
     let fx = fixture().await;
-    let id = fx.create(&fx.manager, "ci").await;
+    let id = fx.create_agent(&fx.manager, "agent-ci").await;
     assert_eq!(
         fx.grant(&fx.manager, &id, "model", "model-a").await.0,
         StatusCode::CREATED
@@ -808,6 +1036,12 @@ async fn a_managers_token_is_capped_at_the_managers_current_rights() {
     );
     assert_eq!(fx.chat(&admins).await, StatusCode::OK);
     assert_eq!(fx.offered_tools().await, [TIME]);
+    sqlx::query("DELETE FROM users WHERE id = 'manager'")
+        .execute(&fx.state.db)
+        .await
+        .unwrap();
+    fx.state.reload_rbac().await;
+    assert_ne!(fx.chat(&managers).await, StatusCode::OK);
 }
 
 /// The cap is reused between requests, but never past a change: a revoked
@@ -815,7 +1049,7 @@ async fn a_managers_token_is_capped_at_the_managers_current_rights() {
 #[tokio::test]
 async fn a_reused_cap_never_outlives_a_revoked_grant_or_a_minters_lost_right() {
     let fx = fixture().await;
-    let id = fx.create(&fx.manager, "ci").await;
+    let id = fx.create_agent(&fx.manager, "agent-ci").await;
     fx.grant(&fx.manager, &id, "model", "model-a").await;
     fx.grant(&fx.manager, &id, "tool", TIME).await;
     let (managers, _) = fx.token(&fx.manager, &id).await;
@@ -848,6 +1082,71 @@ async fn a_reused_cap_never_outlives_a_revoked_grant_or_a_minters_lost_right() {
         fx.offered_tools().await.is_empty(),
         "the minter lost the tool, and the reload let go of the cap"
     );
+}
+
+#[tokio::test]
+async fn grant_views_show_the_grantor_or_null_when_the_user_is_gone() {
+    let fx = fixture().await;
+    let mut manager = users::find_by_id(&fx.state.db, "manager")
+        .await
+        .unwrap()
+        .unwrap();
+    manager.name = Some("Integration Manager".into());
+    users::upsert(&fx.state.db, &manager).await.unwrap();
+    let id = fx.create(&fx.manager, "ci").await;
+    let agent_id = fx.create_agent(&fx.manager, "agent-ci").await;
+    for target in [&id, &agent_id] {
+        assert_eq!(
+            fx.grant(&fx.manager, target, "tool", TIME).await.0,
+            StatusCode::CREATED
+        );
+    }
+
+    for (name, email) in [
+        (json!("Integration Manager"), json!("manager@example.com")),
+        (Value::Null, Value::Null),
+    ] {
+        let (status, detail) = fx
+            .get(&fx.admin, &format!("/api/v0/system-principals/{id}"))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        let (status, agent) = fx
+            .get(&fx.admin, &format!("/api/v0/agents/{agent_id}"))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{agent}");
+        let (status, list) = fx.get(&fx.admin, "/api/v0/system-principals").await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        let listed = list["principals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .expect("standalone principal is listed for the admin");
+        for grant in [
+            &detail["principal"]["grants"][0],
+            &agent["agent"]["grants"][0],
+            &listed["grants"][0],
+        ] {
+            assert_eq!(grant["granted_by"], "manager");
+            assert_eq!(grant.get("granted_by_name"), Some(&name));
+            assert_eq!(grant.get("granted_by_email"), Some(&email));
+        }
+        let event = detail["principal"]["audit"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|event| event["kind"] == "grant_added")
+            .expect("grant addition has an audit event");
+        assert_eq!(event["actor_id"], "manager");
+        assert_eq!(event.get("actor_name"), Some(&name));
+        assert_eq!(event.get("actor_email"), Some(&email));
+        if !name.is_null() {
+            sqlx::query("DELETE FROM users WHERE id = 'manager'")
+                .execute(&fx.state.db)
+                .await
+                .unwrap();
+        }
+    }
 }
 
 #[tokio::test]
@@ -1597,7 +1896,7 @@ async fn a_model_grant_routes_only_through_the_pools_its_manager_could_use() {
 #[tokio::test]
 async fn a_minted_token_narrows_a_model_grant_to_the_minters_pools() {
     let fx = fixture().await;
-    let id = fx.create(&fx.manager, "ci").await;
+    let id = fx.create_agent(&fx.manager, "agent-ci").await;
     let (status, body) = fx.grant(&fx.admin, &id, "model", "model-a").await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let principal = aiplane_agents::db::system_principals::load_active(&fx.state.db, &id)
@@ -1647,6 +1946,25 @@ async fn a_minted_token_narrows_a_model_grant_to_the_minters_pools() {
             .is_empty(),
         "a manager's token never lands on a pool the manager may not use"
     );
+}
+
+#[tokio::test]
+async fn minting_an_unbound_token_requires_the_whole_model_pool_grant() {
+    let fx = fixture().await;
+    let id = fx.create(&fx.manager, "ci").await;
+    assert_eq!(
+        fx.grant(&fx.admin, &id, "model", "model-a").await.0,
+        StatusCode::CREATED,
+    );
+    let (status, body) = fx
+        .post(
+            &fx.manager,
+            &format!("/api/v0/system-principals/{id}/tokens"),
+            json!({"name": "pipeline"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"]["code"], "token_exceeds_manager");
 }
 
 /// A grant on the alias `fast` is a grant on the name `fast`: a caller

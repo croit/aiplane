@@ -142,9 +142,10 @@ integration, and every agent. Design: [`agents.md`](agents.md#principals).
   up only in `system_tokens` (joined to a principal that is not disabled),
   `gwk_` only in `tokens`. A forged prefix swap never authenticates.
 - **What it resolves to.** `UserCtx.principal = Principal::System` with the
-  grants loaded once per request and capped at the token's minter (below, reused for at most 30 s). `tools_enabled` is always on — the grants are
-  the policy — and there is no model allowlist; its models are its `model`
-  grants.
+  grants loaded once per request. Agent principals also apply a minter cap.
+  `tools_enabled` is always on, but the bearer never gets person tools,
+  tools that require a chat session, or per-user connectors. Models come
+  from the principal's `model` grants.
 - **Default deny.** A new principal has no rights at all, not even a model:
   until one is granted, `/v1/chat/completions` answers 404 for every model. See
   [`tools-rbac.md`](tools-rbac.md#system-principals) for what each grant kind
@@ -165,18 +166,18 @@ integration, and every agent. Design: [`agents.md`](agents.md#principals).
 
 ### Management API
 
-All routes need a session whose groups include `can_manage_agents`
-(`gateway_groups.can_manage_agents`; `is_admin` implies it). Set the flag
-through `PUT /api/v0/admin/groups` with `"can_manage_agents": true`; omitting
-the field leaves it unchanged.
+All routes need a session. `can_manage_system_tokens` governs standalone
+principals; `can_manage_agents` governs agent principals. Administrators
+hold both. Set the flags through `PUT /api/v0/admin/groups`; omitting a flag
+leaves it unchanged. `GET /api/v0/me` reports the resolved permissions.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET  | `/api/v0/system-principals` | List principals with their grants |
-| POST | `/api/v0/system-principals` | Create `{name, display?, description?}` — 201, 409 on a taken name |
+| GET  | `/api/v0/system-principals` | List visible principals of either kind with their grants; 403 if neither permission is held |
+| POST | `/api/v0/system-principals` | Create a standalone principal `{name, display?, description?}` — 201, 409 on a taken name |
 | GET  | `/api/v0/system-principals/{id}` | Principal, grants, tokens (never a hash or plaintext), audit trail |
 | POST | `/api/v0/system-principals/{id}/disable` | Disable and revoke every token |
-| POST | `/api/v0/system-principals/{id}/grants` | Grant `{kind, ref}` — 403 `grant_exceeds_manager` when you don't hold it |
+| POST | `/api/v0/system-principals/{id}/grants` | Grant `{kind, ref}` — 400 for tools a standalone bearer cannot use; 403 `grant_exceeds_manager` when you don't hold the resource |
 | POST | `/api/v0/system-principals/{id}/grants/revoke` | Remove `{kind, ref}` — anyone who may change the principal may narrow it |
 | POST | `/api/v0/system-principals/{id}/tokens` | Issue `{name, ttl_days?}` — 403 `token_exceeds_manager` unless you hold every grant; the plaintext is in this response only |
 | POST | `/api/v0/system-principals/{id}/tokens/{token_id}/revoke` | Revoke one token |
@@ -189,20 +190,34 @@ Admins need no share: they hold `write` on every agent, and reach another
 user's agent from the agent list's *All users* switch
 ([`agents.md`](agents.md#who-sees-an-agent)).
 
-Any other principal belongs to the manager who created it
-(`system_principals.created_by`): only that user and admins see or change it.
-For everyone else it answers 404 and is left out of the list. Without this,
-a second manager could mint a token for, or keep changing, a principal that
-someone with more rights had granted — the grant-time cap would mean nothing.
+Standalone principals belong to the system. The creating manager
+(`system_principals.created_by`) can see or change the principal while
+holding `can_manage_system_tokens`; administrators can always manage it.
+Other managers get 404 and do not see it in their lists.
+`GET /api/v0/agent-resources?agent_id={id}` uses the target's permission.
+For a standalone principal, the grantable tool set is the caller's grantable
+tools that a `gws_` bearer can use. Tools that need a person or a live chat
+session, and the `enable_tools` bootstrap, are excluded from both the catalog
+and grant writes. A grouped entry lists only its bearer-usable tool IDs and
+appears only if at least one of those IDs is grantable.
 
 **Issuing a token is granting again.** A `gws_` token hands every grant of
 its principal to whoever holds it. So a non-admin may issue one only while
 they hold every grant the principal has, checked the same way as a new grant
-(a grant whose resource is gone counts as not held). Otherwise `403
+(a grant whose resource is gone counts as not held). Issuing a standalone
+token also requires holding the full recorded pool scope of every model grant.
+Otherwise `403
 token_exceeds_manager` names the first missing grant. Admins are not capped.
 
-**A token is capped at its minter, at every request.** The token records who
-minted it (`system_tokens.created_by`). When a `gws_` bearer authenticates,
+**Standalone tokens use the principal's current grants.** They keep working
+when their minter loses permissions or is deleted. Grant changes take
+effect for existing tokens, and disabling the principal or revoking a token
+still cuts off access. The principal and token views retain `created_by`
+for traceability and provide `created_by_email` and `created_by_name`; the
+display fields are null when no user exists and a missing name is null.
+
+**Agent tokens are capped at their minter on every request.** When a
+`gws_` bearer for an agent principal authenticates,
 `require_bearer` keeps only the principal's grants that the minter holds *at
 that moment*, by the same check as a new grant
 (`aiplane_runtime::server::grant_holding::capped_to_minter`): a grant added
@@ -211,15 +226,10 @@ that token, a grant the minter has since lost stops working through it, and a
 minter who is gone leaves the token with no grants at all. A model grant
 kept this way routes only through the pools of the model's kind the minter
 may use, intersected with the grant's own pools (none left, no grant). A
-token an admin minted is uncapped while the minter is an admin. *Chosen* over checking only
-at issue time: the principal can be granted more after a token exists — by
-an admin, or by another manager with a share — and a manager's token must
-never become a way to use what that manager could not hand out. The
-principal's grants themselves still survive the granting manager losing
-rights; use an admin-minted token for a principal meant to outlive its
-manager.
+token an admin minted is uncapped while the minter is an admin.
+The principal's grants themselves survive the granting manager losing rights.
 
-**The cap is reused, never past a change.** Working the cap out costs a
+**The agent token cap is reused, never past a change.** Working the cap out costs a
 lookup per grant (a connector, a RAG collection, an agent share), so
 `grant_holding::capped_for_token` keeps it per token in
 `AppState::grant_caps` for at most `CAP_TTL` (30 s). The token row and the
@@ -286,8 +296,9 @@ principal** with its own `gws_` token. There is no new credential type:
   `WWW-Authenticate: Bearer`; a person's `gwk_` token gets `403`.
 - **Who may grant it.** `POST /api/v0/system-principals/{id}/grants
   {"kind": "a2a_caller", "ref": "<agent id>"}` needs `can_manage_agents` and
-  a `write` share on that agent (admins hold one): the grant-time cap, with
-  "holding" an agent meaning being allowed to change it. Revoking the grant,
+  a `write` share on the target agent (admins hold one), plus the right to
+  manage the calling principal. "Holding" an agent means being allowed
+  to change it. Revoking the grant,
   the token or disabling the principal ends access at the next request.
 - **The caller is not the actor.** A task runs as the agent's principal with
   the agent's grants; the caller's own grants play no part. The caller is
