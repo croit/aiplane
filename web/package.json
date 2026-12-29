@@ -26,7 +26,7 @@
 		"svelte-check": "^4.8.1",
 		"tailwindcss": "^4.3.5",
 		"typescript": "^7.1.2",
-		"vite": "^8.4.5"
+		"vite": "^8.4.6"
 	},
 	"dependencies": {
 		"@zumer/snapdom": "^3.11.0",
