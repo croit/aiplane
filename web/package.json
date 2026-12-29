@@ -13,17 +13,17 @@
 		"check": "svelte-kit sync && svelte-check --fail-on-warnings --tsconfig ./tsconfig.json && tsc -p embed/tsconfig.json"
 	},
 	"devDependencies": {
-		"@sveltejs/adapter-static": "^4.0.1",
-		"@sveltejs/kit": "^3.5.3",
-		"@sveltejs/ts-content-mapper": "^0.2.1",
-		"@sveltejs/vite-plugin-svelte": "^7.3.3",
+		"@sveltejs/adapter-static": "^4.0.2",
+		"@sveltejs/kit": "^3.7.0",
+		"@sveltejs/ts-content-mapper": "^0.2.2",
+		"@sveltejs/vite-plugin-svelte": "^7.4.0",
 		"@tailwindcss/typography": "^0.5.20",
 		"@tailwindcss/vite": "^4.3.5",
 		"@types/node": "^26.6.12",
 		"daisyui": "^5.8.3",
 		"deepmerge": "file:./vendor/deepmerge-4.3.2-aiplane.1.tgz",
 		"svelte": "^5.63.0",
-		"svelte-check": "^4.8.1",
+		"svelte-check": "^4.8.2",
 		"tailwindcss": "^4.3.5",
 		"typescript": "^7.1.2",
 		"vite": "^8.4.5"
