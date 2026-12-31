@@ -124,7 +124,23 @@ impl Fixture {
         body["agent"]["id"].as_str().unwrap().to_owned()
     }
 
+    /// A token with its tool switch turned on, so what a test sees offered or
+    /// withheld is decided by the grants.
     async fn token(&self, cookie: &str, id: &str) -> (String, String) {
+        let (bearer, token_id) = self.untouched_token(cookie, id).await;
+        let (status, body) = self
+            .put(
+                cookie,
+                &format!("/api/v0/system-principals/{id}/tokens/{token_id}/tools"),
+                json!({"tools_enabled": true, "tool_states": {}}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        (bearer, token_id)
+    }
+
+    /// A token as issuing leaves it.
+    async fn untouched_token(&self, cookie: &str, id: &str) -> (String, String) {
         let (status, body) = self
             .post(
                 cookie,
@@ -632,7 +648,7 @@ async fn system_token_priority_is_capped_on_write_and_used_on_dispatch() {
 }
 
 #[tokio::test]
-async fn new_standalone_and_agent_tokens_offer_granted_tools_by_default() {
+async fn new_standalone_and_agent_tokens_offer_tools_only_once_switched_on() {
     let fx = fixture().await;
     for id in [
         fx.create(&fx.manager, "default-tools-ci").await,
@@ -644,6 +660,10 @@ async fn new_standalone_and_agent_tokens_offer_granted_tools_by_default() {
                 StatusCode::CREATED
             );
         }
+        let (untouched, _) = fx.untouched_token(&fx.manager, &id).await;
+        assert_eq!(fx.chat(&untouched).await, StatusCode::OK);
+        assert!(fx.offered_tools().await.is_empty());
+
         let (bearer, _) = fx.token(&fx.manager, &id).await;
         assert_eq!(fx.chat(&bearer).await, StatusCode::OK);
         assert_eq!(fx.offered_tools().await, [TIME]);
@@ -745,7 +765,10 @@ async fn system_token_tools_disclose_only_granted_auto_tools() {
     let (status, initial) = fx.get(&fx.manager, &tools_path).await;
     assert_eq!(status, StatusCode::OK, "{initial}");
     assert_eq!(initial["ok"], true);
-    assert_eq!(initial["tools_enabled"], true);
+    assert_eq!(
+        initial["tools_enabled"], false,
+        "a new token is a plain proxy"
+    );
     assert_eq!(initial["tool_states"], json!({TIME:"on"}));
     let capabilities = initial["capabilities"].as_array().expect("tool metadata");
     assert_eq!(capabilities.len(), 1);

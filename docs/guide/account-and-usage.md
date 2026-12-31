@@ -92,8 +92,8 @@ and can manage any standalone identity.
    Leave the lifetime blank to use the gateway default. Issuing a token requires
    access to every grant the identity holds, including the recorded model
    pools. Copy the plaintext from the reveal dialog; it is shown only once.
-3. Use **Tools** to configure the token. The master switch starts **On**.
-   While it is on, a granted capability set to **On** is offered immediately,
+3. Use **Tools** to configure the token. The master switch starts **Off**:
+   requests go to the model without gateway tools. While it is on, a granted capability set to **On** is offered immediately,
    **Off** hides it, and **Auto** makes it discoverable through gateway tool
    search. These settings can only narrow existing grants.
 4. Use **Priority** to choose Low, Medium or High up to your inherited

@@ -445,7 +445,7 @@ The principal-aware entry points on `AppState` are
 `Resolver::principal_resource_allowed` / `principal_skills` do the same for
 tools that check a resource themselves (`rag_*`, `read_skill`). On the `/v1`
 path the token's master switch must be On for any gateway tools to be
-offered. It defaults to On for system tokens and Off for personal tokens.
+offered. It starts Off for every new token, system or personal.
 The token's capability states narrow its granted tools, connector
 families, and skills: an omitted state or On offers the capability
 immediately, Off removes it, and Auto discloses it through

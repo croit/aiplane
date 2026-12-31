@@ -158,8 +158,8 @@ foreign keys off (seven tables cascade from `chat_sessions`).
   and the management routes are in [`auth.md`](auth.md#system-principals-and-gws_-tokens).
   A system token's optional request priority applies to its bearer requests
   when priority is enabled. An unset override uses the gateway default.
-  New system tokens start with the master tool switch On; personal tokens
-  default to Off. Per-token states narrow the bearer offer.
+  New system and personal tokens start with the master tool switch Off.
+  Per-token states narrow the bearer offer.
 - **`can_manage_agents`** works like `is_admin` on a gateway group: a column,
   checked by `Resolver::can_manage_agents(role_ids)`. `is_admin` implies it.
   `GET /api/v0/me` reports it, and the SPA shows the Agents section only
