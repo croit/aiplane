@@ -510,6 +510,9 @@ fn active_principal(row: PrincipalRow, grants: Vec<GrantRow>) -> SystemPrincipal
     }
 }
 
+/// Issue a token with its tool switch off, so `/v1` is a plain proxy until
+/// someone turns gateway tools on. The column's own default stays on: it is
+/// what kept tools working for tokens issued before the switch existed.
 pub async fn insert_token_in(
     tx: &mut WriteTx,
     principal_id: &str,
@@ -522,8 +525,9 @@ pub async fn insert_token_in(
     let id = Uuid::new_v4().to_string();
     sqlx::query(
         "INSERT INTO system_tokens
-            (id, principal_id, name, hash, created_by, created_at, expires_at, priority)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (id, principal_id, name, hash, created_by, created_at, expires_at, priority,
+             tools_enabled)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)",
     )
     .bind(&id)
     .bind(principal_id)
@@ -1082,7 +1086,8 @@ mod tests {
             token_tools_enabled_in(&mut tx, &p.id, &token.id)
                 .await
                 .unwrap(),
-            Some(true)
+            Some(false),
+            "a new token runs no gateway tools until someone turns them on"
         );
         assert_eq!(
             token_tools_enabled_in(&mut tx, "other", &token.id)
@@ -1096,7 +1101,7 @@ mod tests {
                 .unwrap()
         );
         assert!(
-            set_token_tools_in(&mut tx, &p.id, &token.id, false, &states, "admin")
+            set_token_tools_in(&mut tx, &p.id, &token.id, true, &states, "admin")
                 .await
                 .unwrap()
         );
@@ -1105,7 +1110,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert!(!found.tools_enabled);
+        assert!(found.tools_enabled);
         assert_eq!(
             system_token_tool_prefs::states_for_token(&pool, &token.id)
                 .await

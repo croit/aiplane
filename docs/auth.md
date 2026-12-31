@@ -143,8 +143,8 @@ integration, and every agent. Design: [`agents.md`](agents.md#principals).
   `gwk_` only in `tokens`. A forged prefix swap never authenticates.
 - **What it resolves to.** `UserCtx.principal = Principal::System` with the
   grants loaded once per request. Agent principals also apply a minter cap.
-  The token's `tools_enabled` master switch defaults to On for system
-  tokens and Off for personal tokens. A system bearer never gets person tools,
+  The token's `tools_enabled` master switch starts Off for every new
+  token, so `/v1` is a plain proxy until someone turns it on. A system bearer never gets person tools,
   tools that require a chat session, or per-user connectors. Models come
   from the principal's `model` grants. When [request priority](request-priority.md)
   is enabled, the bearer uses its token's saved priority or, if unset,

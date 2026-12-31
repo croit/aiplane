@@ -313,8 +313,8 @@ picker metadata for eligible granted tools and skills, with their effective
 modes in `tool_states`. Tools use their catalog key; skills use `skill:<key>`
 in `tool_states`. The PUT accepts `{tools_enabled, tool_states}` and replaces
 explicit states. Priority and tool settings updates return `404` for revoked
-or expired tokens. The master switch defaults to On for new
-system tokens and Off for personal tokens. Missing system token states default
+or expired tokens. The master switch starts Off for new
+system and personal tokens. Missing system token states default
 to On; explicit states are `off`, `on`, or `auto`. Person tools and per-user
 connectors are excluded.
 See [system token management](../auth.md#management-api).
