@@ -6265,3 +6265,71 @@ async fn agent_chat_capabilities_do_not_expand_personal_forward_request_grants()
     )
     .await;
 }
+
+/// Narrates before each of two tool rounds, then answers. The last round's text
+/// arrives in several deltas, so a break inside a round would show too.
+struct NarratesItsToolRounds;
+
+impl wiremock::Respond for NarratesItsToolRounds {
+    fn respond(&self, req: &wiremock::Request) -> ResponseTemplate {
+        let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
+        if body["stream"] != true {
+            return ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "choices": [{"message": {"role": "assistant", "content": "Title"}}]
+            }));
+        }
+        let results = body["messages"]
+            .as_array()
+            .map_or(0, |m| m.iter().filter(|m| m["role"] == "tool").count());
+        let call = |n: usize| {
+            serde_json::json!({"tool_calls": [{"index": 0, "id": format!("call-{n}"),
+                "type": "function", "function": {"name": "get_current_timestamp",
+                "arguments": serde_json::json!({"round": n}).to_string()}}]})
+        };
+        let deltas = match results {
+            0 => vec![serde_json::json!({"content": "I'll trace it."}), call(0)],
+            1 => vec![serde_json::json!({"content": "I'm checking it."}), call(1)],
+            _ => ["Found", " it.", " Done."]
+                .map(|t| serde_json::json!({"content": t}))
+                .to_vec(),
+        };
+        let mut sse = String::new();
+        for delta in deltas {
+            let frame = serde_json::json!({"choices": [{"index": 0, "delta": delta}]});
+            sse.push_str(&format!("data: {frame}\n\n"));
+        }
+        sse.push_str("data: [DONE]\n\n");
+        ResponseTemplate::new(200).set_body_raw(sse, "text/event-stream")
+    }
+}
+
+/// The transcript shows a turn's tool calls apart from its text, so what the
+/// model wrote on either side of a call must be separate paragraphs.
+#[tokio::test]
+async fn text_from_separate_tool_rounds_is_separate_paragraphs() {
+    let upstream = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(NarratesItsToolRounds)
+        .mount(&upstream)
+        .await;
+    let (state, cookie) = setup_granting_only_the_timestamp(&upstream.uri()).await;
+    let session = chat::create_session(&state.db, "alice").await.unwrap();
+    let resp = router(state.clone())
+        .serve(json_req(
+            Method::POST,
+            format!("/api/v0/chat/sessions/{}/messages", session.id),
+            &cookie,
+            Some(r#"{"model":"model-a","message":"trace it"}"#.into()),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+    wait_for_idle(&state, "alice").await;
+
+    let turns = chat::list_turns(&state.db, &session.id).await.unwrap();
+    assert_eq!(
+        turns.last().unwrap().turn.content.as_deref(),
+        Some("I'll trace it.\n\nI'm checking it.\n\nFound it. Done.")
+    );
+}
