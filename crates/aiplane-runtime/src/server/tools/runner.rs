@@ -366,7 +366,7 @@ pub fn push_unrun_round(messages: &mut Vec<Value>, calls: &[ToolCallRef]) {
             })
         })
         .collect();
-    messages.push(json!({"role": "assistant", "content": Value::Null, "tool_calls": tool_calls}));
+    messages.push(assistant_round_message("", tool_calls));
     for result in unrun_tool_results(calls) {
         messages.push(json!({
             "role": "tool",
@@ -1400,6 +1400,24 @@ impl ToolResultRecord {
             failure_cause: None,
         }
     }
+}
+
+/// The assistant message a streamed tool round replays as: its calls, plus the
+/// text the model wrote beside them. Without the text the model cannot see that
+/// it already announced a step, and announces it again every round. A call
+/// written out in that text is cut: read back, it teaches the model to write
+/// the next one out too, and such a call never runs.
+pub fn assistant_round_message(text: &str, tool_calls: Vec<Value>) -> Value {
+    let text = match tool_call_markup_start(text) {
+        Some(start) => text[..start].trim_end(),
+        None => text,
+    };
+    let content = if text.trim().is_empty() {
+        Value::Null
+    } else {
+        text.into()
+    };
+    json!({"role": "assistant", "content": content, "tool_calls": tool_calls})
 }
 
 fn append_round_to_messages(
@@ -3439,6 +3457,28 @@ mod tests {
         assert_eq!(
             msg["tool_calls"][2]["function"]["arguments"],
             json!("{\"k\":1}")
+        );
+    }
+
+    #[test]
+    fn assistant_round_message_keeps_text_and_sends_null_for_none() {
+        let calls = vec![json!({"id": "c1"})];
+        let said = assistant_round_message("Checking.\n", calls.clone());
+        assert_eq!(
+            said,
+            json!({"role": "assistant", "content": "Checking.\n", "tool_calls": [{"id": "c1"}]})
+        );
+        assert_eq!(
+            assistant_round_message(" \n", calls.clone())["content"],
+            Value::Null
+        );
+        assert_eq!(
+            assistant_round_message("Checking. <tool_call>{\"name\":\"x\"}", calls.clone())["content"],
+            "Checking."
+        );
+        assert_eq!(
+            assistant_round_message("<tool_call>{}</tool_call>", calls)["content"],
+            Value::Null
         );
     }
 

@@ -6332,4 +6332,29 @@ async fn text_from_separate_tool_rounds_is_separate_paragraphs() {
         turns.last().unwrap().turn.content.as_deref(),
         Some("I'll trace it.\n\nI'm checking it.\n\nFound it. Done.")
     );
+
+    // The model reads its own narration back beside each call, so it does not
+    // announce the same step again.
+    let last = upstream
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| serde_json::from_slice::<serde_json::Value>(&r.body).unwrap())
+        .rfind(|b| b["stream"] == true)
+        .unwrap();
+    let said: Vec<_> = last["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "assistant")
+        .map(|m| (m["content"].clone(), m["tool_calls"][0]["id"].clone()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("I'll trace it.".into(), "call-0".into()),
+            ("I'm checking it.".into(), "call-1".into()),
+        ]
+    );
 }

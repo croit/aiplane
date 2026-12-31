@@ -2734,11 +2734,10 @@ async fn run_one_turn(
                 .map(|call| call.name.clone()),
         );
         let pause = resume::take_pause(d, &call_refs, &mut results);
-        messages.push(serde_json::json!({
-            "role": "assistant",
-            "content": serde_json::Value::Null,
-            "tool_calls": assistant_tool_calls,
-        }));
+        messages.push(runner::assistant_round_message(
+            &round_text_for_replay(&round_content, &ctx.assistant_turn_id),
+            assistant_tool_calls,
+        ));
         // Refused (user-disabled) calls still need a `tool` response so the
         // assistant turn's tool_calls all resolve — emit them as errors the
         // model can read.
@@ -4175,6 +4174,17 @@ fn message_for_history(turn: &Turn) -> Option<serde_json::Value> {
     }
 }
 
+/// One round's own text as the model may read it back beside its calls.
+///
+/// Tools append their attachment markers to the turn, never to the round's
+/// text, so a marker or stub in here is always one the model typed. It must be
+/// contradicted, which is why the order is the reverse of
+/// [`message_for_history`]'s: a typed marker becomes a stub first.
+fn round_text_for_replay(text: &str, turn_id: &str) -> String {
+    let text = aiplane_features::server::chat_attachments::strip_markers_for_replay(text, turn_id);
+    session_core::attachments::contradict_replay_stubs(&text).into_owned()
+}
+
 /// Appended when an interrupted answer replays, so the model can tell its own
 /// unfinished fragment from something it chose to end.
 ///
@@ -4785,6 +4795,31 @@ mod tests {
         // The surrounding prose is still the model's own turn.
         assert!(content.contains("Above is the bundle:"), "{content}");
         assert!(content.contains("Unzip it"), "{content}");
+    }
+
+    #[test]
+    fn attachments_typed_into_a_rounds_text_are_contradicted_when_replayed() {
+        use super::round_text_for_replay;
+        assert_eq!(
+            round_text_for_replay("I'm checking it.\n", "t-1"),
+            "I'm checking it.\n"
+        );
+        let marker = session_core::attachments::marker_line(
+            "bundle.zip",
+            "application/zip",
+            "/chat/attachment/t-1/bundle.zip",
+            40709,
+        );
+        for typed in [
+            "[attached file=\"bundle.zip\" mime=\"application/zip\" size=40709 id=\"t-1/bundle.zip\"]",
+            &marker,
+        ] {
+            let replayed = round_text_for_replay(&format!("Here it is: {typed}"), "t-1");
+            assert!(replayed.starts_with("Here it is:"), "{replayed}");
+            assert!(replayed.contains("no file was attached here"), "{replayed}");
+            assert!(!replayed.contains("t-1/bundle.zip"), "{replayed}");
+            assert!(!replayed.contains("gw-attachment"), "{replayed}");
+        }
     }
 
     /// Folding an interjection into the prompt settles nothing.
