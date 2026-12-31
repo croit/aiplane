@@ -334,6 +334,46 @@ fn take_safe_content(buf: &mut String) -> String {
     emit
 }
 
+/// The newlines missing between what the turn already holds and a new round's
+/// text for the two to be separate markdown paragraphs.
+fn paragraph_gap(stored: &str, text: &str) -> &'static str {
+    if stored.trim().is_empty() {
+        return "";
+    }
+    let newlines = |c: &char| *c == '\n';
+    let present = stored.chars().rev().take_while(newlines).count()
+        + text.chars().take_while(newlines).count();
+    match present {
+        0 => "\n\n",
+        1 => "\n",
+        _ => "",
+    }
+}
+
+/// Append streamed text to the turn. A turn's rounds share one `content`, and
+/// models write as if the tool call between two rounds separated them, so the
+/// round's first visible text starts a new paragraph. `round_content` is what
+/// the round wrote before `text`.
+async fn append_round_text(
+    d: &OpenAiDriver,
+    ctx: &SessionContext,
+    round_content: &str,
+    text: &str,
+) -> Result<(), TurnError> {
+    let gap = if round_content.trim().is_empty() && !text.trim().is_empty() {
+        let stored = chat::get_content(&d.state.db, &ctx.assistant_turn_id)
+            .await
+            .map_err(persist_err("get_content", &ctx.assistant_turn_id))?
+            .unwrap_or_default();
+        paragraph_gap(&stored, text)
+    } else {
+        ""
+    };
+    chat::append_content(&d.state.db, &ctx.assistant_turn_id, &format!("{gap}{text}"))
+        .await
+        .map_err(persist_err("append_content", &ctx.assistant_turn_id))
+}
+
 // Bounded tool-call rounds so a runaway model can't keep us in the loop
 // forever. Shared with the `/v1` proxy + buffered runner (one source of
 // truth). The *last* round withholds tools (see the loop) so the model is
@@ -2259,11 +2299,9 @@ async fn run_one_turn(
                         content_tag_buf.push_str(content);
                         let emit = take_safe_content(&mut content_tag_buf);
                         if !emit.is_empty() {
+                            append_round_text(d, &ctx, &round_content, &emit).await?;
                             round_content.push_str(&emit);
                             wrote_any_content = true;
-                            chat::append_content(&d.state.db, &ctx.assistant_turn_id, &emit)
-                                .await
-                                .map_err(persist_err("append_content", &ctx.assistant_turn_id))?;
                             let _ = ctx.broadcast.send(TurnUpdate::Tick);
                             if content_guard.push(&emit) {
                                 emit_loop_usage(
@@ -2411,11 +2449,9 @@ async fn run_one_turn(
                 content_tag_buf = content_tag_buf.replace(tag, "");
             }
             if !content_tag_buf.is_empty() {
+                append_round_text(d, &ctx, &round_content, &content_tag_buf).await?;
                 round_content.push_str(&content_tag_buf);
                 wrote_any_content = true;
-                chat::append_content(&d.state.db, &ctx.assistant_turn_id, &content_tag_buf)
-                    .await
-                    .map_err(persist_err("append_content_flush", &ctx.assistant_turn_id))?;
                 let _ = ctx.broadcast.send(TurnUpdate::Tick);
             }
         }
@@ -4333,6 +4369,18 @@ where
 /// rather than poisoning the request.
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn paragraph_gap_adds_only_the_newlines_that_are_missing() {
+        use super::paragraph_gap;
+        assert_eq!(paragraph_gap("", "First."), "");
+        assert_eq!(paragraph_gap("\n", "First."), "");
+        assert_eq!(paragraph_gap("One.", "Two."), "\n\n");
+        assert_eq!(paragraph_gap("One.\n", "Two."), "\n");
+        assert_eq!(paragraph_gap("One.", "\nTwo."), "\n");
+        assert_eq!(paragraph_gap("One.\n\n", "Two."), "");
+        assert_eq!(paragraph_gap("One.\n", "\nTwo."), "");
+    }
+
     #[tokio::test]
     async fn cancellable_admission_returns_ready_values_and_drops_cancelled_waits() {
         use std::sync::atomic::{AtomicBool, Ordering};
