@@ -1331,3 +1331,69 @@ async fn a_streaming_v1_model_naming_an_ungranted_gateway_tool_does_not_run_it()
     assert!(!body.contains("hello echoed"), "{body}");
     assert_eq!(chat_calls(&upstream).await, 1);
 }
+
+/// Says what it is about to do, in two deltas, and calls a gateway tool; then
+/// answers.
+struct NarratingResponder;
+
+impl wiremock::Respond for NarratingResponder {
+    fn respond(&self, req: &wiremock::Request) -> ResponseTemplate {
+        let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
+        let answered = body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["role"] == "tool");
+        let deltas = if answered {
+            vec![json!({"content": "done"})]
+        } else {
+            vec![
+                json!({"role": "assistant", "content": "I'll echo"}),
+                json!({"content": " it."}),
+                json!({"tool_calls": [{"index": 0, "id": "call-1", "type": "function",
+                    "function": {"name": "company_echo", "arguments": "{\"message\":\"hi\"}"}}]}),
+            ]
+        };
+        let frames: Vec<_> = deltas
+            .into_iter()
+            .map(|delta| json!({"id": "s", "object": "chat.completion.chunk", "created": 1,
+                "model": "model-a", "choices": [{"index": 0, "delta": delta, "finish_reason": null}]}))
+            .collect();
+        ResponseTemplate::new(200).set_body_raw(sse_body(&frames), "text/event-stream")
+    }
+}
+
+#[tokio::test]
+async fn a_streamed_tool_round_replays_what_the_model_said_beside_the_call() {
+    let upstream = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(NarratingResponder)
+        .mount(&upstream)
+        .await;
+    let state = state_with_tools(&upstream.uri()).await;
+    let bearer = seed_engineer_with_bearer(&state).await;
+    let resp = common::app(state)
+        .serve(completion_request(&bearer, true))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = String::from_utf8(common::read_body(resp).await.to_vec()).unwrap();
+    assert_eq!(
+        streamed_content(&body),
+        "I'll echo it.done",
+        "the client gets the model's text unchanged"
+    );
+
+    let requests = upstream.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 2);
+    let second: serde_json::Value = serde_json::from_slice(&requests[1].body).unwrap();
+    let assistant = second["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["role"] == "assistant")
+        .unwrap();
+    assert_eq!(assistant["content"], "I'll echo it.");
+    assert_eq!(assistant["tool_calls"][0]["id"], "call-1");
+}

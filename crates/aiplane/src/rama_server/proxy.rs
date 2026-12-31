@@ -3762,6 +3762,7 @@ async fn drive_streaming_tool_loop_inner(
         // into `stream_options.include_usage` (we never inject it on /v1).
         let mut round_tokens: usage::TokenCounts = usage::TokenCounts::default();
         let mut held = HeldRound::default();
+        let mut round_text = String::new();
         let mut sse = upstream.bytes_stream();
 
         while let Some(chunk) = sse.next().await {
@@ -3822,6 +3823,9 @@ async fn drive_streaming_tool_loop_inner(
                             round_tokens,
                         );
                         return Err(aiplane_runtime::loop_guard::LOOP_MESSAGE.to_string().into());
+                    }
+                    if let Some(text) = delta.content() {
+                        round_text.push_str(text);
                     }
                     if let Some(tcs) = delta.tool_calls() {
                         hide_event = true;
@@ -3941,7 +3945,7 @@ async fn drive_streaming_tool_loop_inner(
             tracing::warn!(tool = %stop.tool, tool_rounds = rounds, "repeated identical tool call; stopping the stream");
             stop.message()
         })?;
-        append_tool_round(&mut request_body, &gateway_owned, &results)?;
+        append_tool_round(&mut request_body, &round_text, &gateway_owned, &results)?;
         runner::inject_tools(&mut request_body, &tool_source, &tool_source.offered_ids())
             .map_err(|err| err.to_string())?;
         rounds += 1;
@@ -4071,6 +4075,7 @@ fn has_finish_reason(chunk: &Value) -> bool {
 /// each tool_call paired with its result.
 fn append_tool_round(
     request_body: &mut Value,
+    text: &str,
     calls: &[runner::ToolCallRef],
     results: &[runner::ToolResultRecord],
 ) -> Result<(), StreamFailure> {
@@ -4095,11 +4100,7 @@ fn append_tool_round(
         .get_mut("messages")
         .and_then(|m| m.as_array_mut())
         .ok_or_else(|| "request body missing messages array".to_string())?;
-    messages.push(json!({
-        "role": "assistant",
-        "content": Value::Null,
-        "tool_calls": assistant_tool_calls,
-    }));
+    messages.push(runner::assistant_round_message(text, assistant_tool_calls));
     for (call, result) in calls.iter().zip(results.iter()) {
         let output_str = serde_json::to_string(&result.body).unwrap_or_else(|_| "{}".to_string());
         messages.push(json!({
